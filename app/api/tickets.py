@@ -4,6 +4,7 @@ Mencakup UC-06 (buat tiket), UC-07 (respon approval), UC-13 (nota digital).
 """
 
 from datetime import datetime
+from decimal import Decimal
 
 from flask import Blueprint, g, jsonify, request
 
@@ -16,9 +17,11 @@ from ..models import (
     EVENT_ITEM_APPROVED,
     EVENT_ITEM_REJECTED,
     ITEM_ESTIMASI,
+    Part,
     ROLE_ADMIN,
     ROLE_CUSTOMER,
     ROLE_MEKANIK,
+    Service,
     STATUS_DIBATALKAN,
     STATUS_MENUNGGU,
     STATUS_SELESAI,
@@ -147,24 +150,75 @@ def create_ticket():
     db.session.add(ticket)
     db.session.flush()
 
-    total = 0
+    # Harga & nama item TIDAK dipercaya dari klien (NFR-06). Setiap item wajib
+    # merujuk sparepart/jasa pada katalog, lalu nilainya diambil dari basis data
+    # agar tagihan tidak bisa ditekan lewat manipulasi body request.
+    total = Decimal("0")
     for raw in items_payload:
-        item = TicketItem(
-            ticket_id=ticket.id,
-            kind=raw.get("kind") if raw.get("kind") in ("part", "service") else "part",
-            part_id=raw.get("part_id"),
-            service_id=raw.get("service_id"),
-            name=clean(raw.get("name"))[:160] or "Item servis",
-            qty=max(1, int(raw.get("qty") or 1)),
-            unit_price=raw.get("unit_price") or 0,
-            source=ITEM_ESTIMASI,
-            approval_status=APPROVAL_APPROVED,
-        )
-        db.session.add(item)
-        total += float(item.unit_price) * item.qty
+        if not isinstance(raw, dict):
+            raise ApiError(
+                "Format item estimasi tidak valid.",
+                400,
+                {"items": "Item estimasi harus berupa objek."},
+            )
 
-    ticket.estimate_min = data.get("estimate_min") or total * 0.95
-    ticket.estimate_max = data.get("estimate_max") or total * 1.15
+        qty = as_int(raw.get("qty") or 1, "Jumlah", minimum=1)
+        if qty > 999:
+            raise ApiError("Jumlah item maksimal 999.", 400, {"items": "Jumlah terlalu besar."})
+
+        part_id = raw.get("part_id")
+        service_id = raw.get("service_id")
+
+        if part_id:
+            part = db.session.get(Part, as_int(part_id, "Sparepart"))
+            if not part:
+                raise ApiError(
+                    "Sparepart pada estimasi tidak ditemukan.",
+                    404,
+                    {"items": "Sparepart tidak ditemukan."},
+                )
+            item = TicketItem(
+                ticket_id=ticket.id,
+                kind="part",
+                part_id=part.id,
+                name=part.name[:160],
+                qty=qty,
+                unit_price=part.price,
+                source=ITEM_ESTIMASI,
+                approval_status=APPROVAL_APPROVED,
+            )
+            total += Decimal(part.price) * qty
+        elif service_id:
+            service = db.session.get(Service, as_int(service_id, "Jasa"))
+            if not service:
+                raise ApiError(
+                    "Jasa pada estimasi tidak ditemukan.",
+                    404,
+                    {"items": "Jasa tidak ditemukan."},
+                )
+            item = TicketItem(
+                ticket_id=ticket.id,
+                kind="service",
+                service_id=service.id,
+                name=service.name[:160],
+                qty=qty,
+                unit_price=service.price,
+                source=ITEM_ESTIMASI,
+                approval_status=APPROVAL_APPROVED,
+            )
+            total += Decimal(service.price) * qty
+        else:
+            raise ApiError(
+                "Item estimasi harus merujuk sparepart atau jasa pada katalog.",
+                400,
+                {"items": "Item tanpa referensi katalog tidak diterima."},
+            )
+
+        db.session.add(item)
+
+    # Estimasi awal juga diturunkan dari total resmi, bukan angka kiriman klien.
+    ticket.estimate_min = money(total * Decimal("0.95"))
+    ticket.estimate_max = money(total * Decimal("1.15"))
     ticket.total_amount = total
 
     log_event(

@@ -3,7 +3,7 @@
    ========================================================================= */
 
 import { api, clearSession, session } from "./api.js";
-import { icon, initials, toast } from "./ui.js";
+import { esc, icon, initials, toast } from "./ui.js";
 import { renderLanding } from "./pages/landing.js";
 import { renderLogin, renderRegister } from "./pages/auth.js";
 import { renderCustomerHome, renderCustomerTickets, renderCustomerTicket, renderCustomerHistory } from "./pages/customer.js";
@@ -359,10 +359,15 @@ async function route() {
       <section class="container section">
         <div class="card">
           <h1 class="h2">Terjadi kesalahan</h1>
-          <p class="lead">${error.message || "Silakan muat ulang halaman."}</p>
-          <button class="btn btn--primary mt-4" onclick="location.reload()">Muat ulang</button>
+          <p class="lead">${esc(error.message || "Silakan muat ulang halaman.")}</p>
+          <button class="btn btn--primary mt-4" id="reloadBtn" type="button">Muat ulang</button>
         </div>
       </section>`;
+    // Listener dipasang lewat JS, bukan atribut onclick: CSP halaman ini
+    // memakai script-src 'self' sehingga handler inline diblokir peramban.
+    mount
+      .querySelector("#reloadBtn")
+      .addEventListener("click", () => window.location.reload());
   }
 }
 

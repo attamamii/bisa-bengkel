@@ -9,7 +9,7 @@ export async function renderNota(root, params) {
   root.innerHTML = `
     <section class="container section no-print">
       <div class="row-between">
-        <a class="btn btn--sm btn--ghost" href="javascript:history.back()">${icon("arrow", 14)} Kembali</a>
+        <button class="btn btn--sm btn--ghost" id="backBtn" type="button">${icon("arrow", 14)} Kembali</button>
         <div class="btn-row">
           <button class="btn btn--dark" id="printBtn">${icon("print", 16)} Cetak / Simpan PDF</button>
         </div>
@@ -98,5 +98,8 @@ export async function renderNota(root, params) {
       </article>
     </section>`;
 
+  // Navigasi lewat listener, bukan tautan berisi skrip: CSP script-src 'self'
+  // memblokir navigasi skema-script sehingga tombol tidak akan berfungsi.
+  document.getElementById("backBtn").addEventListener("click", () => history.back());
   document.getElementById("printBtn").addEventListener("click", () => window.print());
 }

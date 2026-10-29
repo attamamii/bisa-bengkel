@@ -21,7 +21,7 @@ from ..models import (
     log_event,
     money,
 )
-from ..security import ApiError, hash_password, roles_required
+from ..security import ApiError, hash_password, password_problem, roles_required
 from ..utils import as_int, as_money, clean, json_body, require
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
@@ -198,12 +198,9 @@ def create_mechanic():
         )
 
     password = str(data["password"])
-    if len(password) < 8:
-        raise ApiError(
-            "Kata sandi minimal 8 karakter.",
-            400,
-            {"password": "Minimal 8 karakter."},
-        )
+    problem = password_problem(password)
+    if problem:
+        raise ApiError(problem, 400, {"password": problem})
 
     mech = User(
         name=clean(data["name"])[:120],
@@ -234,8 +231,9 @@ def update_mechanic(user_id: int):
         mech.is_active = bool(data["is_active"])
     if data.get("password"):
         password = str(data["password"])
-        if len(password) < 8:
-            raise ApiError("Kata sandi minimal 8 karakter.", 400, {"password": "Minimal 8 karakter."})
+        problem = password_problem(password)
+        if problem:
+            raise ApiError(problem, 400, {"password": problem})
         mech.password_hash = hash_password(password)
 
     db.session.commit()
@@ -414,6 +412,17 @@ def list_customers():
     return jsonify({"customers": result})
 
 # --------------------------------------------------- Ekspor laporan (CSV)
+def _csv_cell(value) -> str:
+    """Cegah CSV/formula injection saat file dibuka di Excel atau Sheets.
+
+    Sel yang diawali =, +, -, @, tab, atau CR bisa dieksekusi sebagai formula.
+    """
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 @bp.get("/dashboard/export.csv")
 @roles_required(ROLE_ADMIN)
 def export_dashboard_csv():
@@ -461,13 +470,13 @@ def export_dashboard_csv():
     for t in tickets:
         writer.writerow(
             [
-                t.invoice_number or "-",
+                _csv_cell(t.invoice_number or "-"),
                 ((t.paid_at or t.updated_at) + WITA).strftime("%Y-%m-%d %H:%M"),
-                t.code,
-                t.customer.name if t.customer else "-",
-                t.vehicle.plate_number if t.vehicle else "-",
-                t.mechanic.name if t.mechanic else "-",
-                (t.payment_method or "-").upper(),
+                _csv_cell(t.code),
+                _csv_cell(t.customer.name if t.customer else "-"),
+                _csv_cell(t.vehicle.plate_number if t.vehicle else "-"),
+                _csv_cell(t.mechanic.name if t.mechanic else "-"),
+                _csv_cell((t.payment_method or "-").upper()),
                 len([i for i in t.items if i.approval_status == APPROVAL_APPROVED]),
                 f"{money(t.total_amount):.0f}",
             ]

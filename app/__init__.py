@@ -4,6 +4,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import PROJECT_ROOT, Config
 from .extensions import db
@@ -18,6 +19,24 @@ def create_app(config_class=Config) -> Flask:
         static_url_path="/static",
     )
     app.config.from_object(config_class)
+
+    if getattr(config_class, "TRUST_PROXY", False):
+        # Hanya aktif bila diminta eksplisit (TRUST_PROXY=1) supaya header
+        # X-Forwarded-For yang bisa dipalsukan klien tidak dipercaya saat
+        # aplikasi diakses langsung. Efeknya: rate limit per IP memakai IP asli
+        # klien, dan request.is_secure benar di belakang proxy TLS sehingga
+        # header HSTS ikut terkirim.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=0)
+
+    problems = config_class.security_problems()
+    if getattr(config_class, "IS_PRODUCTION", False):
+        if problems:
+            raise RuntimeError(
+                "Konfigurasi keamanan belum layak untuk produksi: " + " ".join(problems)
+            )
+    else:
+        for problem in config_class.secret_problems():
+            app.logger.warning("KEAMANAN: %s", problem)
 
     db.init_app(app)
 
@@ -35,6 +54,45 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(workshop_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(notifications_bp)
+
+    @app.after_request
+    def security_headers(response):
+        """Header pertahanan dasar (XSS, clickjacking, sniffing, cache token)."""
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+
+        if request.path == "/api/docs":
+            # Swagger UI memuat aset dari unpkg dan menjalankan skrip inline.
+            csp = (
+                "default-src 'self'; script-src 'self' https://unpkg.com 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+                "img-src 'self' data: https://unpkg.com; connect-src 'self'; "
+                "frame-ancestors 'none'; base-uri 'self'"
+            )
+        else:
+            csp = (
+                "default-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+                "connect-src 'self'; form-action 'self'; object-src 'none'; "
+                "frame-ancestors 'none'; base-uri 'self'"
+            )
+        response.headers.setdefault("Content-Security-Policy", csp)
+
+        # Respons API bisa memuat token/data pribadi: jangan disimpan cache.
+        if request.path.startswith("/api/") and request.path != "/api/docs":
+            response.headers.setdefault("Cache-Control", "no-store")
+
+        if request.is_secure:
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
 
     @app.errorhandler(ApiError)
     def handle_api_error(error: ApiError):

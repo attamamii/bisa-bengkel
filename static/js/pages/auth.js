@@ -188,7 +188,7 @@ export async function renderRegister(root) {
               <label class="label" for="password">Kata sandi</label>
               <input class="input" id="password" name="password" type="password"
                 autocomplete="new-password" placeholder="Minimal 8 karakter" required />
-              <span class="hint">Gunakan kombinasi huruf besar, kecil, dan angka.</span>
+              <span class="hint">Gunakan kombinasi huruf dan angka, maksimal 72 karakter.</span>
             </div>
             <div class="field">
               <label class="label" for="confirm">Ulangi kata sandi</label>
@@ -219,6 +219,10 @@ export async function renderRegister(root) {
     if (!/^[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}$/.test(values.email)) errors.email = "Format email tidak valid.";
     if (values.phone && !/^[0-9+\-\s]{8,20}$/.test(values.phone)) errors.phone = "Nomor HP tidak valid.";
     if (values.password.length < 8) errors.password = "Kata sandi minimal 8 karakter.";
+    else if (new TextEncoder().encode(values.password).length > 72)
+      errors.password = "Kata sandi maksimal 72 byte.";
+    else if (!/[A-Za-z]/.test(values.password) || !/[0-9]/.test(values.password))
+      errors.password = "Kata sandi harus memuat huruf dan angka.";
     if (values.password !== values.confirm) errors.confirm = "Kata sandi tidak sama.";
 
     if (Object.keys(errors).length) {

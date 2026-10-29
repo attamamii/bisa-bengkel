@@ -409,3 +409,20 @@ class AiAnalysis(db.Model):
             "vehicle_id": self.vehicle_id,
             "result": json.loads(self.payload or "{}"),
         }
+
+
+class RevokedToken(db.Model):
+    """Daftar token yang sudah dicabut (logout / ganti kata sandi).
+
+    JWT bersifat stateless, sehingga butuh daftar hitam agar token yang sudah
+    logout tidak bisa dipakai ulang sampai masa berlakunya habis.
+    """
+
+    __tablename__ = "revoked_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    jti = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    reason = db.Column(db.String(40), nullable=False, default="logout")
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    revoked_at = db.Column(db.DateTime, nullable=False, default=utcnow)

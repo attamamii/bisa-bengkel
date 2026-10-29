@@ -1,0 +1,127 @@
+================================================================
+ TEST CASE BISA - 10 FITUR
+ Setiap fitur diuji 3 kategori: Normal / Anomaly / Blocker
+================================================================
+
+Keterangan:
+  Normal  = jalur wajar sesuai SRS, harus berhasil.
+  Anomaly = input salah / batas nilai / akses tidak berhak,
+            harus ditolak rapi (400 / 404 / 409), bukan error 500.
+  Blocker = kalau gagal, fitur dianggap TIDAK BISA DIPAKAI
+            (data rusak, uang salah, atau data orang lain bocor).
+
+
+----------------------------------------------------------------
+1. REGISTRASI PENGGUNA
+----------------------------------------------------------------
+   Normal  : Daftar dengan nama, email, password kuat, dan nomor HP
+             lengkap -> 201 dan akun bisa langsung login.
+   Anomaly : Daftar memakai email yang sudah terdaftar -> 409.
+   Blocker : Password tersimpan plaintext di database, bukan hash
+             bcrypt.
+
+
+----------------------------------------------------------------
+2. LOGIN, LOGOUT & OTORISASI PERAN
+----------------------------------------------------------------
+   Normal  : Login admin / mekanik / customer -> 200 + token sesuai
+             role masing-masing.
+   Anomaly : Login dengan password salah atau email tidak terdaftar
+             -> 401.
+   Blocker : Customer bisa membuka endpoint admin (/api/admin/*),
+             seharusnya 403.
+
+
+----------------------------------------------------------------
+3. ANALISIS KELUHAN KERUSAKAN
+----------------------------------------------------------------
+   Normal  : Keluhan "motor mati total, lampu tidak menyala" ->
+             muncul kerusakan + sparepart terkait.
+   Anomaly : Keluhan kosong atau lebih dari 1000 karakter -> 400.
+   Blocker : Keluhan umum membuat server error 500 / tidak ada
+             fallback, sehingga customer tidak bisa lanjut.
+
+
+----------------------------------------------------------------
+4. ESTIMASI BIAYA SERVIS
+----------------------------------------------------------------
+   Normal  : Hasil analisis memuat sparepart dan jasa dengan rentang
+             harga wajar (min < max).
+   Anomaly : Keluhan tidak cocok katalog -> tetap 200 dengan
+             fallback, bukan error.
+   Blocker : Harga estimasi berbeda dengan harga master sparepart,
+             sehingga nota nanti salah.
+
+
+----------------------------------------------------------------
+5. BUAT TIKET SERVIS
+----------------------------------------------------------------
+   Normal  : Buat tiket dari hasil analisis -> 201 + nomor tiket
+             BISA-YYMMDD-NNN.
+   Anomaly : Buat tiket tanpa item atau keluhan kurang dari 10
+             karakter -> 400.
+   Blocker : Klien mengirim unit_price: 1, lalu total tiket ikut
+             menjadi Rp1 (seharusnya tetap harga katalog).
+
+
+----------------------------------------------------------------
+6. ANTREAN & KLAIM TIKET MEKANIK
+----------------------------------------------------------------
+   Normal  : Board tampil 3 bucket, mekanik klaim tiket -> status
+             berubah menjadi dikerjakan.
+   Anomaly : Mekanik lain mengklaim tiket yang sudah terklaim -> 409.
+   Blocker : Mekanik lain bisa membuka detail tiket orang,
+             seharusnya 403.
+
+
+----------------------------------------------------------------
+7. TAMBAHAN ITEM OLEH MEKANIK
+----------------------------------------------------------------
+   Normal  : Mekanik ajukan tambahan sparepart + alasan -> 201,
+             jumlah item pending bertambah.
+   Anomaly : Qty melebihi stok -> 409.
+   Blocker : Item tambahan langsung masuk total tagihan sebelum
+             disetujui customer.
+
+
+----------------------------------------------------------------
+8. NOTIFIKASI & PERSETUJUAN ITEM
+----------------------------------------------------------------
+   Normal  : Customer menyetujui item -> total tagihan naik sebesar
+             harga item tersebut.
+   Anomaly : Customer merespons ulang item yang sudah diputuskan
+             -> 409.
+   Blocker : Item yang DITOLAK tetap dihitung ke total tagihan.
+
+
+----------------------------------------------------------------
+9. KASIR, PEMBAYARAN & STOK OTOMATIS
+----------------------------------------------------------------
+   Normal  : Bayar tiket yang sudah selesai pengerjaan (tunai/QRIS)
+             -> status selesai + nomor nota, stok terpotong.
+   Anomaly : Bayar tiket yang masih dikerjakan -> 409.
+   Blocker : Tiket yang sudah lunas bisa dibayar dua kali, atau stok
+             menjadi negatif.
+
+
+----------------------------------------------------------------
+10. NOTA DIGITAL, RIWAYAT & LAPORAN
+----------------------------------------------------------------
+   Normal  : Buka nota tiket lunas -> nomor invoice + total; ekspor
+             CSV berisi header dan baris TOTAL.
+   Anomaly : Buka nota sebelum dibayar -> 409.
+   Blocker : Customer lain bisa membuka nota orang, seharusnya 403.
+
+
+================================================================
+ATURAN PENILAIAN
+================================================================
+ - 1 blocker gagal        -> fitur TIDAK LULUS, berapa pun nilai
+                             normal yang lulus.
+ - Semua blocker lulus
+   + minimal 1 normal lulus -> LULUS.
+ - Selain itu             -> LULUS BERSYARAT.
+
+Bukti eksekusi 30 kasus di atas ada di:
+  python tests/testcase_10_fitur.py
+================================================================

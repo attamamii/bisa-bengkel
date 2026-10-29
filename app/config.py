@@ -35,6 +35,9 @@ def _database_uri() -> str:
 
 
 class Config:
+    APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+    IS_PRODUCTION = APP_ENV == "production"
+
     SECRET_KEY = os.getenv("SECRET_KEY", "bisa-dev-secret-key")
     JWT_SECRET = os.getenv("JWT_SECRET", SECRET_KEY)
     JWT_EXPIRES_HOURS = int(os.getenv("JWT_EXPIRES_HOURS", "12"))
@@ -46,9 +49,52 @@ class Config:
     AUTO_SEED = os.getenv("AUTO_SEED", "true").strip().lower() in {"1", "true", "yes"}
     JSON_SORT_KEYS = False
 
+    # Set 1 HANYA bila aplikasi berada di belakang reverse proxy tepercaya
+    # (Nginx/Waitress/Gunicorn). Tanpa ini X-Forwarded-For diabaikan sehingga
+    # seluruh pengguna terlihat berasal dari satu IP proxy dan pembatasan laju
+    # menjadi kunci bersama (satu penyerang bisa mengunci semua akun).
+    TRUST_PROXY = os.getenv("TRUST_PROXY", "0").strip().lower() in {"1", "true", "yes"}
+
     # Batas percobaan login sebelum form dikunci sementara (UC-02).
-    LOGIN_MAX_ATTEMPTS = 5
-    LOGIN_LOCK_SECONDS = 60
+    LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
+    LOGIN_LOCK_SECONDS = int(os.getenv("LOGIN_LOCK_SECONDS", "60"))
+    LOGIN_IP_MAX_ATTEMPTS = int(os.getenv("LOGIN_IP_MAX_ATTEMPTS", "30"))
+    LOGIN_IP_WINDOW_SECONDS = int(os.getenv("LOGIN_IP_WINDOW_SECONDS", "300"))
+    REGISTER_IP_MAX_ATTEMPTS = int(os.getenv("REGISTER_IP_MAX_ATTEMPTS", "20"))
+    REGISTER_IP_WINDOW_SECONDS = int(os.getenv("REGISTER_IP_WINDOW_SECONDS", "3600"))
+
+    # Kebijakan kata sandi (NFR-07). Bcrypt hanya membaca 72 byte pertama.
+    PASSWORD_MIN_LENGTH = int(os.getenv("PASSWORD_MIN_LENGTH", "8"))
+    PASSWORD_MAX_BYTES = 72
+
+    @classmethod
+    def secret_problems(cls) -> list[str]:
+        """Masalah pada kunci rahasia (berlaku juga sebagai peringatan di dev)."""
+        problems: list[str] = []
+        weak_markers = (
+            "",
+            "bisa-dev-secret-key",
+            "change-me",
+            "changeme",
+            "secret",
+            "ganti-dengan-string-acak-panjang",
+            "ganti-juga-dengan-string-acak-panjang",
+        )
+        if cls.JWT_SECRET.strip() in weak_markers or len(cls.JWT_SECRET.strip()) < 32:
+            problems.append("JWT_SECRET wajib diisi string acak minimal 32 karakter.")
+        if cls.SECRET_KEY.strip() in weak_markers or len(cls.SECRET_KEY.strip()) < 32:
+            problems.append("SECRET_KEY wajib diisi string acak minimal 32 karakter.")
+        if cls.JWT_SECRET == cls.SECRET_KEY:
+            problems.append("JWT_SECRET sebaiknya berbeda dari SECRET_KEY.")
+        return problems
+
+    @classmethod
+    def security_problems(cls) -> list[str]:
+        """Daftar konfigurasi yang belum layak dipakai di produksi."""
+        problems = cls.secret_problems()
+        if cls.AUTO_SEED:
+            problems.append("AUTO_SEED harus false agar akun demo tidak dibuat di produksi.")
+        return problems
 
     @staticmethod
     def describe() -> str:

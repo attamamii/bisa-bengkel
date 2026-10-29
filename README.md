@@ -51,7 +51,7 @@ mysql -u root -p -e "CREATE DATABASE bisa CHARACTER SET utf8mb4 COLLATE utf8mb4_
 python run.py
 ```
 
-`schema_mysql.sql` tersedia sebagai rujukan struktur 8 tabel bila dosen meminta DDL eksplisit.
+`schema_mysql.sql` tersedia sebagai rujukan struktur 9 tabel bila dosen meminta DDL eksplisit.
 
 ### Akun demo
 
@@ -98,7 +98,7 @@ Tubes_ippl_bisa/
 ├─ run.py                    # entry point (python run.py)
 ├─ Jalankan BISA.bat         # launcher Windows
 ├─ requirements.txt
-├─ schema_mysql.sql          # DDL 8 tabel (rujukan)
+├─ schema_mysql.sql          # DDL 9 tabel (rujukan)
 ├─ .env.example
 ├─ app/
 │  ├─ __init__.py            # app factory, error handler, SPA fallback
@@ -129,6 +129,9 @@ Tubes_ippl_bisa/
 ├─ templates/index.html
 ├─ tests/
 │  ├─ smoke.py               # 25 uji alur end-to-end API
+│  ├─ fitur_check.py         # 98 uji mandiri 17 RF (happy/bad/blocker)
+│  ├─ testcase_10_fitur.py   # 30 uji sesuai TEST_CASE.txt (normal/anomaly/blocker)
+│  ├─ security_smoke.py      # uji keamanan auth (JWT, rate limit, header, CSV)
 │  └─ gen_schema.py          # bangkitkan schema_mysql.sql dari model
 └─ scripts/
    ├─ backup.py              # backup SQLite/MySQL harian (NFR-13)
@@ -151,7 +154,7 @@ Tubes_ippl_bisa/
 | RF-05 | Estimasi biaya | Hasil analisis menyertakan rentang harga sparepart + jasa dari database | `app/ai/engine.py`, `app/models.py` |
 | RF-06 | Membuat tiket servis | `POST /api/tickets` dari analisis atau pilih manual | `app/api/tickets.py` |
 | RF-07 | Daftar antrean mekanik | `GET /api/workshop/board` dikelompokkan masuk/dikerjakan/selesai | `app/api/workshop.py`, `pages/mechanic.js` |
-| RF-08 | Ajukan tambahan item | `POST /api/workshop/tickets/<id>/items` → tiket jadi `menunggu_approval` | `app/api/workshop.py` |
+| RF-08 | Ajukan tambahan item | `POST /api/workshop/tickets/<id>/items` → item masuk `pending`; status tetap `dikerjakan` dan `finish` ditolak 409 sampai semua item diputuskan | `app/api/workshop.py` |
 | RF-09 | Notifikasi approval | `GET /api/notifications?after=<kursor>` dipoll 8 detik; badge + toast + kartu "Butuh keputusanmu" | `app/api/notifications.py`, `static/js/app.js` |
 | RF-10 | Respon setuju/tolak | `POST /api/tickets/<id>/decision` menghitung ulang total tagihan | `app/api/tickets.py` |
 | RF-11 | Kelola sparepart (CRUD) | `GET/POST /api/admin/parts`, `PUT/DELETE /api/admin/parts/<id>` | `app/api/admin.py`, `pages/admin.js` |
@@ -231,9 +234,15 @@ Ornamen tidak berhenti di landing page — dipakai konsisten di dalam aplikasi:
 ### Menjalankan uji cepat
 
 ```powershell
-python tests\smoke.py        # 25 pemeriksaan alur end-to-end (tanpa perlu server hidup)
-python tests\gen_schema.py   # regenerasi schema_mysql.sql dari model SQLAlchemy
+python tests\smoke.py           # 25 pemeriksaan alur end-to-end (tanpa perlu server hidup)
+python tests\fitur_check.py     # 98 pemeriksaan 17 RF: happy / bad / blocker
+python tests\testcase_10_fitur.py  # 30 kasus sesuai TEST_CASE.txt: normal / anomaly / blocker
+python tests\security_smoke.py  # uji keamanan autentikasi (JWT, rate limit, header, CSV)
+python tests\gen_schema.py      # regenerasi schema_mysql.sql dari model SQLAlchemy
 ```
+
+Keempat skrip uji memakai basis data SQLite terpisah di folder `tests/`, jadi tidak
+mengubah data demo di `bisa.db` dan hasilnya konsisten walau dijalankan berulang.
 
 ### Backup manual & penjadwalan
 
@@ -346,7 +355,55 @@ tanpa logout berulang).
 ## 9. Catatan Keamanan
 
 - `.env` berisi `SECRET_KEY` dan `JWT_SECRET` — **jangan** di-commit/di-zip ke publik.
+- Di belakang Nginx/Waitress/Gunicorn set `TRUST_PROXY=1` (dan pastikan proxy mengirim
+  `X-Forwarded-For`/`X-Forwarded-Proto`). Tanpa itu semua klien terlihat berasal dari satu
+  IP proxy, sehingga kuota rate limit per IP jadi bersama dan HSTS tidak terkirim.
 - `JWT_EXPIRES_HOURS` default 12 jam; token disimpan di `localStorage` dan dikirim sebagai
   header `Authorization: Bearer <token>`.
 - Semua endpoint non-publik melewati guard peran; percobaan akses lintas peran menghasilkan 403.
 - Ekspor CSV hanya untuk admin (403 untuk peran lain).
+
+### 9.1 Kontrol yang sudah diterapkan
+
+| Kontrol | Implementasi |
+| --- | --- |
+| Logout benar-benar mencabut token | Claim `jti` + tabel `revoked_tokens`; token yang sudah logout ditolak 401 |
+| Ganti kata sandi / akun dinonaktifkan | Claim `pwh` (sidik jari hash Bcrypt) + cek `is_active` pada setiap request |
+| Brute force | Maksimal 5 gagal / 60 detik per email **dan** 30 gagal / 5 menit per IP, respons 429 + `Retry-After` |
+| IP asli di belakang proxy | `TRUST_PROXY=1` mengaktifkan `ProxyFix` (X-Forwarded-For) agar rate limit per IP tidak memakai IP proxy dan HSTS ikut aktif |
+| Spam registrasi & enumerasi email | Maksimal 20 percobaan pendaftaran / jam per IP |
+| Kebijakan kata sandi | Minimal 8 karakter, wajib huruf + angka, maksimal 72 byte (batas Bcrypt), kata sandi umum ditolak |
+| User enumeration lewat timing | Email tak terdaftar tetap melewati verifikasi Bcrypt tiruan |
+| JWT | HS256 eksplisit, `sub` wajib string numerik, signature diverifikasi, `alg=none` ditolak |
+| Header pertahanan | CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store` untuk API |
+| CSV formula injection | Sel yang diawali `= + - @` diberi awalan `'` sebelum diekspor |
+| Integritas harga tiket | Item tiket wajib merujuk sparepart/jasa katalog; harga, nama, dan estimasi dihitung server dari basis data, bukan dari body request |
+| Konfigurasi produksi | `APP_ENV=production` menolak start bila secret masih placeholder atau `AUTO_SEED=true` |
+
+> **Penting setelah update:** token lama tidak memiliki `jti` sehingga otomatis ditolak.
+> Semua pengguna (termasuk akun demo) perlu **login ulang** sekali.
+
+### 9.2 Sisa risiko yang perlu diketahui penguji
+
+- Token disimpan di `localStorage`, sehingga tetap rentan bila ada XSS. Mitigasinya: seluruh
+  output pengguna di-escape (`esc()`), CSP membatasi skrip, dan API mengirim `nosniff`.
+  Jalur peningkatan: cookie `HttpOnly` + `SameSite=Strict` + CSRF token.
+- Penghitung rate limit disimpan di memori proses. Untuk deployment multi-worker
+  (Waitress/Gunicorn), pindahkan ke Redis atau tabel database agar konsisten antar proses.
+- Registrasi masih memberi tahu bila email sudah terdaftar (409). Sudah dibatasi rate limit,
+  tetapi solusi penuh memerlukan verifikasi email.
+- HTTPS belum aktif di lingkungan lokal; di produksi wajib TLS di reverse proxy agar
+  kredensial dan token tidak lewat jaringan dalam bentuk plaintext.
+- Akun demo dengan kata sandi publik hanya untuk demo. Di produksi set `AUTO_SEED=false`
+  dan `APP_ENV=production`.
+
+### 9.3 Menjalankan uji keamanan
+
+```powershell
+python tests\security_smoke.py
+```
+
+Mencakup: SQL injection login, JWT palsu/`alg=none`/`sub` invalid, pencabutan token saat
+logout dan ganti password, akun nonaktif, lockout per akun dan per IP, perilaku `TRUST_PROXY`
+di belakang proxy, kebijakan kata sandi, mass assignment role, header keamanan, kepatuhan
+frontend terhadap CSP, serta sanitasi CSV.

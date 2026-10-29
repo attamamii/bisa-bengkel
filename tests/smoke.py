@@ -12,7 +12,14 @@ from pathlib import Path
 # Agar `app` bisa diimpor walau skrip dijalankan dari dalam folder tests.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Pakai basis data terpisah agar hasil uji selalu sama (stok tidak habis
+# karena smoke test dijalankan berulang kali).
+SMOKE_DB = Path(__file__).resolve().parent / ".smoke.db"
+if SMOKE_DB.exists():
+    SMOKE_DB.unlink()
+
 os.environ["DB_ENGINE"] = "sqlite"
+os.environ["DATABASE_URL"] = f"sqlite:///{SMOKE_DB.as_posix()}"
 os.environ["AUTO_SEED"] = "true"
 
 from app import create_app  # noqa: E402
