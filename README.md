@@ -7,6 +7,7 @@ pegawai, kasir, sampai laporan pendapatan.
 Tugas Besar mata kuliah **IPPL** — Semester 5.
 
 - **Backend**: Python 3.12 + Flask 3.1 + SQLAlchemy (MariaDB/MySQL, SQLite untuk dev)
+- **AI/ML**: TF-IDF (1–2 gram) + Multinomial Naive Bayes (scikit-learn), artefak `damage_model.joblib`, cadangan rule-based
 - **Frontend**: SPA vanilla JavaScript (ES Modules, hash router, tanpa framework)
 - **Auth**: JWT (HS256) + Bcrypt (12 rounds)
 - **UI**: neo-brutalism (border hitam 4px, hard shadow, krem `#FFFDF5`, font Space Grotesk)
@@ -110,7 +111,9 @@ Tubes_ippl_bisa/
 │  ├─ utils.py               # helper parsing/validasi
 │  ├─ openapi.py             # spec OpenAPI otomatis + Swagger UI
 │  ├─ ai/
-│  │  ├─ engine.py           # klasifikasi keluhan → kerusakan → estimasi
+│  │  ├─ engine.py           # ML (TF-IDF + Naive Bayes) → fallback rule-based → estimasi
+│  │  ├─ train_model.py      # pelatihan: bangkitkan korpus → latih → evaluasi → simpan artefak
+│  │  ├─ damage_model.joblib # artefak model terlatih (306 KB, wajib ikut saat distribusi)
 │  │  └─ catalog.py          # kamus gejala, kerusakan, jasa, sparepart
 │  └─ api/
 │     ├─ auth.py             # RF-01..03
@@ -150,7 +153,7 @@ Tubes_ippl_bisa/
 | RF-01 | Registrasi pengguna | `POST /api/auth/register`, validasi email + nomor HP, cek duplikat | `app/api/auth.py` |
 | RF-02 | Login & autentikasi per peran | `POST /api/auth/login` → JWT berisi `sub`, `role`, `exp` | `app/api/auth.py`, `app/security.py` |
 | RF-03 | Logout | `POST /api/auth/logout`, token dibuang di klien, sesi dikosongkan | `app/api/auth.py`, `static/js/api.js` |
-| RF-04 | Analisis keluhan | `POST /api/customer/analyze` → mesin inferensi gejala → kerusakan (rata-rata < 50 ms) | `app/ai/engine.py` |
+| RF-04 | Analisis keluhan | `POST /api/customer/analyze` → klasifikasi **TF-IDF + Multinomial Naive Bayes** → kerusakan; fallback rule-based bila model tidak yakin (rata-rata < 50 ms) | `app/ai/engine.py`, `app/ai/train_model.py`, `app/ai/damage_model.joblib` |
 | RF-05 | Estimasi biaya | Hasil analisis menyertakan rentang harga sparepart + jasa dari database | `app/ai/engine.py`, `app/models.py` |
 | RF-06 | Membuat tiket servis | `POST /api/tickets` dari analisis atau pilih manual | `app/api/tickets.py` |
 | RF-07 | Daftar antrean mekanik | `GET /api/workshop/board` dikelompokkan masuk/dikerjakan/selesai | `app/api/workshop.py`, `pages/mechanic.js` |
@@ -169,9 +172,9 @@ Tubes_ippl_bisa/
 
 | ID | Kebutuhan | Status | Catatan bukti |
 | --- | --- | --- | --- |
-| NFR-01 | Estimasi < 4 detik | ✅ | Mesin inferensi lokal, terukur ± 40–120 ms |
+| NFR-01 | Estimasi < 4 detik | ✅ | Klasifikasi lokal (Naive Bayes, cadangan rule-based), terukur ± 40–120 ms |
 | NFR-02 | Cari/filter sparepart < 2 detik | ✅ | Filter di server + indeks pada kolom kunci |
-| NFR-03 | Fallback bila AI timeout | ✅ | Analisis selalu lokal (tanpa API eksternal) + tersedia mode "Pilih Manual" di UI |
+| NFR-03 | Fallback bila AI timeout | ✅ | Model berjalan lokal (tanpa API eksternal); bila tidak yakin atau artefak gagal dimuat → fallback rule-based, plus mode "Pilih Manual" di UI |
 | NFR-04 | Uptime 24/7 | ⚠️ | Di luar kendali aplikasi — bergantung hosting; arsitektur stateless sudah siap |
 | NFR-05 | Row-level locking inventaris | ✅ | `with_for_update()` pada transaksi pembayaran |
 | NFR-06 | Validasi JWT di backend | ✅ | Dekorator `@require_auth` / `@require_role` |
@@ -189,12 +192,25 @@ Keterangan: ✅ terpenuhi dan bisa dibuktikan saat demo · ⚠️ terpenuhi seba
 
 ### 4.3 Deviasi & Trade-off (jujur, siap ditanya penguji)
 
-1. **RF-04 "AI/NLP Machine Learning" → mesin inferensi rule-based.**
-   Tidak memakai model terlatih karena tidak ada dataset keluhan berlabel. Pendekatan yang dipakai:
-   tokenisasi teks → pencocokan kamus gejala (sinonim, bobot, ambang skor) → pemeringkatan
-   kandidat kerusakan. Konsekuensinya deterministik dan tidak butuh GPU/API berbayar; untuk
-   produksi jalur peningkatan berikutnya adalah mengganti `engine.py` dengan model klasifikasi
-   (mis. TF-IDF + Naive Bayes) tanpa mengubah kontrak API.
+1. **RF-04 "AI/NLP Machine Learning" → TF-IDF + Multinomial Naive Bayes, dengan cadangan (fallback) rule-based.**
+   Sistem menggunakan TF-IDF + Multinomial Naive Bayes, dengan cadangan (fallback) rule-based.
+   Pipeline-nya `TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True)` + `MultinomialNB(alpha=0.3)`
+   dari scikit-learn; model dilatih oleh `app/ai/train_model.py` dan disimpan sebagai artefak
+   `app/ai/damage_model.joblib`. Saat permintaan masuk, `engine.py` menghitung probabilitas tiap
+   kelas kerusakan, lalu:
+   - label teratas `INSPEKSI` atau probabilitas < 0,45 → model dianggap tidak yakin dan sistem
+     beralih ke mesin rule-based (kamus gejala berskoring pada `catalog.py`);
+   - artefak model tidak tersedia → fallback yang sama aktif otomatis, sehingga layanan tetap
+     berjalan meski model gagal dimuat.
+
+   Akurasi uji yang tercatat pada artefak: **99,35%** (validasi silang 5 lipat 99,41%, 1.535 sampel).
+   **Catatan jujur:** angka ini diukur pada **korpus sintetis** yang dibangkitkan dari kamus gejala
+   di `catalog.py`, **bukan** pada keluhan pelanggan sungguhan. Artinya angka tersebut mengukur
+   konsistensi internal model terhadap kosakata yang sudah dikenal, bukan performa di lapangan.
+   Konsekuensi praktisnya: variasi kalimat dari gejala yang ada di kamus dikenali sangat baik,
+   sedangkan keluhan dengan istilah baru di luar kamus akan dipetakan ke `INSPEKSI` dan diteruskan
+   ke mekanik. Jalur peningkatan berikutnya adalah mengumpulkan keluhan berlabel asli lalu melatih
+   ulang dengan skrip yang sama, tanpa mengubah kontrak API.
 2. **RF-14 "trigger/stored procedure database" → pemotongan stok di level aplikasi.**
    Alasan: dengan trigger DB ditambah pengurangan di aplikasi, stok bisa terpotong dua kali.
    Yang dipakai adalah transaksi tunggal + `SELECT … FOR UPDATE`, sehingga jaminan
@@ -329,8 +345,11 @@ tanpa logout berulang).
 
 ### Pertanyaan yang sering muncul
 
-- **"AI-nya beneran machine learning?"** → Jujur: rule-based + kamus gejala. Jelaskan alasannya
-  (tanpa dataset berlabel) dan tunjukkan titik penggantiannya di `app/ai/engine.py`.
+- **"AI-nya beneran machine learning?"** → Ya. `app/ai/engine.py` memuat pipeline
+  **TF-IDF (1–2 gram) + Multinomial Naive Bayes** dari `damage_model.joblib`; mesin rule-based
+  hanya cadangan saat model tidak yakin (probabilitas < 0,45 atau label `INSPEKSI`). Tunjukkan
+  `python -m app.ai.train_model` sebagai bukti proses pelatihan, dan sampaikan apa adanya bahwa
+  akurasi 99,35% diukur pada korpus sintetis dari kamus gejala — bukan data lapangan.
 - **"Kenapa stok tidak pakai trigger DB?"** → Hindari pemotongan ganda; gantinya transaksi +
   `SELECT … FOR UPDATE` yang setara row-level locking.
 - **"Kenapa notifikasinya polling, bukan WebSocket?"** → Tanpa broker tambahan, cukup untuk beban
