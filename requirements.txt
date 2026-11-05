@@ -5,3 +5,9 @@ PyMySQL==1.2.3
 PyJWT==2.15.1
 bcrypt==5.0.0
 python-dotenv==1.1.1
+
+# --- Mesin diagnosis (RF-04): TF-IDF + Multinomial Naive Bayes ---
+# Wajib ada agar app/ai/damage_model.joblib bisa dimuat. Tanpa dua paket ini
+# engine.py diam-diam turun ke mode rule-based tanpa pesan error.
+scikit-learn==1.8.0
+joblib==1.5.3
