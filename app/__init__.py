@@ -1,8 +1,9 @@
 """Application factory BISA."""
 
-from pathlib import Path
+import time
+import uuid
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, g, jsonify, render_template, request
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -55,6 +56,28 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(admin_bp)
     app.register_blueprint(notifications_bp)
 
+    @app.before_request
+    def start_request_timer():
+        g.request_started = time.perf_counter()
+        g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+
+    @app.after_request
+    def log_slow_request(response):
+        started = getattr(g, "request_started", None)
+        if started is not None:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            response.headers["X-Request-ID"] = getattr(g, "request_id", "-")
+            if elapsed_ms >= 500 or response.status_code >= 500:
+                app.logger.warning(
+                    "request_id=%s method=%s path=%s status=%s duration_ms=%.1f",
+                    getattr(g, "request_id", "-"),
+                    request.method,
+                    request.path,
+                    response.status_code,
+                    elapsed_ms,
+                )
+        return response
+
     @app.after_request
     def security_headers(response):
         """Header pertahanan dasar (XSS, clickjacking, sniffing, cache token)."""
@@ -67,20 +90,19 @@ def create_app(config_class=Config) -> Flask:
         response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
 
         if request.path == "/api/docs":
-            # Swagger UI memuat aset dari unpkg dan menjalankan skrip inline.
+            # Swagger UI di-host sendiri (static/vendor) supaya demo tetap
+            # berjalan tanpa internet. Tidak ada lagi aset dari unpkg.
             csp = (
-                "default-src 'self'; script-src 'self' https://unpkg.com 'unsafe-inline'; "
-                "style-src 'self' 'unsafe-inline' https://unpkg.com; "
-                "img-src 'self' data: https://unpkg.com; connect-src 'self'; "
-                "frame-ancestors 'none'; base-uri 'self'"
+                "default-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
             )
         else:
             csp = (
                 "default-src 'self'; script-src 'self'; "
-                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
-                "connect-src 'self'; form-action 'self'; object-src 'none'; "
-                "frame-ancestors 'none'; base-uri 'self'"
+                "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+                "img-src 'self' data:; connect-src 'self'; form-action 'self'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
             )
         response.headers.setdefault("Content-Security-Policy", csp)
 
@@ -122,11 +144,17 @@ def create_app(config_class=Config) -> Flask:
             database = "ok"
         except SQLAlchemyError:
             database = "unreachable"
+
+        from .ai.engine import engine_status
+
+        model = engine_status()
         return jsonify(
             {
-                "status": "ok",
+                "status": "ok" if database == "ok" else "degraded",
                 "database": database,
                 "engine": Config.describe(),
+                "model": model,
+                "time": time.time(),
             }
         )
 
@@ -135,6 +163,19 @@ def create_app(config_class=Config) -> Flask:
         return render_template("index.html")
 
     register_docs(app)
+
+    @app.cli.command("init-db")
+    def init_db_command():
+        """Buat tabel dan isi data demo sekali (untuk deploy multi-worker)."""
+        from .models import User
+        from .seed import seed_all
+
+        db.create_all()
+        if User.query.count() == 0:
+            seed_all()
+            print("Tabel dibuat dan data demo dimuat.")
+        else:
+            print("Tabel sudah ada; data demo tidak diubah.")
 
     with app.app_context():
         _bootstrap_database(app)
@@ -145,6 +186,9 @@ def create_app(config_class=Config) -> Flask:
 def _bootstrap_database(app: Flask) -> None:
     """Buat tabel dan isi data demo saat basis data masih kosong."""
     from .models import User
+
+    if app.config.get("SKIP_BOOTSTRAP"):
+        return
 
     try:
         db.create_all()

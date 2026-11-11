@@ -3,6 +3,7 @@
 import json
 
 from flask import Blueprint, g, jsonify
+from sqlalchemy import case
 
 from ..ai.catalog import MANUAL_OPTIONS
 from ..ai.engine import analyze
@@ -11,11 +12,15 @@ from ..models import (
     APPROVAL_PENDING,
     AiAnalysis,
     ROLE_CUSTOMER,
+    STATUS_DIBATALKAN,
     STATUS_SELESAI,
     Ticket,
+    TicketItem,
     Vehicle,
     money,
 )
+from ..pagination import paginate
+from ..queries import ticket_query
 from ..security import ApiError, roles_required
 from ..utils import as_int, clean, json_body, require
 
@@ -65,7 +70,8 @@ def delete_vehicle(vehicle_id: int):
     vehicle = db.session.get(Vehicle, vehicle_id)
     if not vehicle or vehicle.user_id != g.current_user.id:
         raise ApiError("Kendaraan tidak ditemukan.", 404)
-    if vehicle.tickets:
+    used = Ticket.query.filter_by(vehicle_id=vehicle.id).first()
+    if used:
         raise ApiError("Kendaraan sudah memiliki riwayat servis dan tidak bisa dihapus.", 409)
     db.session.delete(vehicle)
     db.session.commit()
@@ -129,13 +135,14 @@ def analyze_complaint():
 @bp.get("/analyses")
 @roles_required(ROLE_CUSTOMER)
 def list_analyses():
-    records = (
-        AiAnalysis.query.filter_by(user_id=g.current_user.id)
-        .order_by(AiAnalysis.created_at.desc())
-        .limit(30)
-        .all()
+    records, meta = paginate(
+        AiAnalysis.query.filter_by(user_id=g.current_user.id).order_by(
+            AiAnalysis.created_at.desc()
+        ),
+        default_limit=30,
+        max_limit=100,
     )
-    return jsonify({"analyses": [r.to_dict() for r in records]})
+    return jsonify({"analyses": [r.to_dict() for r in records], "meta": meta})
 
 
 @bp.delete("/analyses/<int:analysis_id>")
@@ -152,22 +159,53 @@ def delete_analysis(analysis_id: int):
 @bp.get("/summary")
 @roles_required(ROLE_CUSTOMER)
 def summary():
-    """Ringkasan singkat untuk beranda customer."""
+    """Ringkasan singkat untuk beranda customer (agregasi di database)."""
     user = g.current_user
-    tickets = Ticket.query.filter_by(customer_id=user.id).order_by(Ticket.created_at.desc()).all()
-    active = [t for t in tickets if t.status not in (STATUS_SELESAI, "dibatalkan")]
-    pending = sum(len([i for i in t.items if i.approval_status == APPROVAL_PENDING]) for t in active)
+    closed = (STATUS_SELESAI, STATUS_DIBATALKAN)
+    active_tickets = Ticket.query.filter(
+        Ticket.customer_id == user.id, Ticket.status.notin_(closed)
+    ).count()
+    pending_approvals = (
+        TicketItem.query.join(Ticket, TicketItem.ticket_id == Ticket.id)
+        .filter(
+            Ticket.customer_id == user.id,
+            TicketItem.approval_status == APPROVAL_PENDING,
+        )
+        .count()
+    )
     vehicles = Vehicle.query.filter_by(user_id=user.id).count()
+    completed, spent = (
+        db.session.query(
+            db.func.count(Ticket.id),
+            db.func.coalesce(
+                db.func.sum(
+                    case(
+                        (Ticket.status == STATUS_SELESAI, Ticket.total_amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        )
+        .filter(Ticket.customer_id == user.id)
+        .one()
+    )
+    latest = (
+        ticket_query()
+        .filter_by(customer_id=user.id)
+        .order_by(Ticket.created_at.desc())
+        .first()
+    )
 
     return jsonify(
         {
             "summary": {
-                "active_tickets": len(active),
-                "pending_approvals": pending,
+                "active_tickets": active_tickets,
+                "pending_approvals": pending_approvals,
                 "vehicles": vehicles,
-                "completed": len([t for t in tickets if t.status == STATUS_SELESAI]),
-                "spent_total": sum(money(t.total_amount) for t in tickets if t.status == STATUS_SELESAI),
-                "latest_ticket": tickets[0].to_dict() if tickets else None,
+                "completed": int(completed or 0),
+                "spent_total": money(spent),
+                "latest_ticket": latest.to_dict() if latest else None,
             }
         }
     )

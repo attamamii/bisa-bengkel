@@ -55,11 +55,19 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def money(value) -> float:
-    """Konversi Decimal/None ke float untuk serialisasi JSON."""
+def money(value) -> int | float:
+    """Konversi Decimal/None ke angka JSON.
+
+    Rupiah tidak memakai pecahan, jadi nilai bulat dikirim sebagai integer
+    (NFR-15). Nilai yang benar-benar memiliki sen tetap dikirim sebagai float
+    agar tidak kehilangan informasi.
+    """
     if value is None:
-        return 0.0
-    return float(Decimal(value))
+        return 0
+    amount = value if isinstance(value, Decimal) else Decimal(str(value))
+    if amount == amount.to_integral_value():
+        return int(amount)
+    return float(amount)
 
 
 class User(db.Model):
@@ -210,11 +218,18 @@ class Ticket(db.Model):
     total_amount = db.Column(db.Numeric(12, 2), nullable=False, default=0)
 
     payment_method = db.Column(db.String(16), nullable=True)
-    paid_at = db.Column(db.DateTime, nullable=True)
+    paid_at = db.Column(db.DateTime, nullable=True, index=True)
     invoice_number = db.Column(db.String(32), nullable=True)
 
-    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        # Laporan dan antrean hampir selalu memfilter status lalu mengurutkan
+        # waktu. Composite index membuat query tersebut tetap cepat.
+        db.Index("ix_tickets_status_created", "status", "created_at"),
+        db.Index("ix_tickets_mechanic_status", "mechanic_id", "status"),
+    )
 
     customer = db.relationship("User", back_populates="tickets", foreign_keys=[customer_id])
     mechanic = db.relationship("User", foreign_keys=[mechanic_id])
@@ -317,6 +332,10 @@ class TicketEvent(db.Model):
     ticket = db.relationship("Ticket", back_populates="events")
     actor = db.relationship("User")
 
+    __table_args__ = (
+        db.Index("ix_ticket_events_ticket_id_id", "ticket_id", "id"),
+    )
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -352,12 +371,18 @@ class TicketItem(db.Model):
     qty = db.Column(db.Integer, nullable=False, default=1)
     unit_price = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     source = db.Column(db.String(12), nullable=False, default=ITEM_ESTIMASI)
-    approval_status = db.Column(db.String(12), nullable=False, default=APPROVAL_APPROVED)
+    approval_status = db.Column(
+        db.String(12), nullable=False, default=APPROVAL_APPROVED, index=True
+    )
     reason = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     ticket = db.relationship("Ticket", back_populates="items")
     part = db.relationship("Part")
+
+    __table_args__ = (
+        db.Index("ix_ticket_items_ticket_approval", "ticket_id", "approval_status"),
+    )
 
     @property
     def subtotal(self) -> Decimal:
@@ -395,6 +420,10 @@ class AiAnalysis(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
 
     user = db.relationship("User", back_populates="analyses")
+
+    __table_args__ = (
+        db.Index("ix_ai_analyses_user_created", "user_id", "created_at"),
+    )
 
     def to_dict(self) -> dict:
         import json

@@ -12,7 +12,7 @@ from flask import current_app, g, jsonify, request
 from sqlalchemy.exc import IntegrityError
 
 from .extensions import db
-from .models import RevokedToken, User
+from .models import RevokedToken, User, utcnow
 
 # Kata sandi yang terlalu sering dipakai; ditolak agar tidak mudah ditebak.
 COMMON_PASSWORDS = {
@@ -117,15 +117,13 @@ def revoke_token(payload: dict, reason: str = "logout") -> None:
     if not isinstance(jti, str) or not jti:
         return
 
-    expires_at = datetime.utcnow() + timedelta(
-        hours=int(current_app.config["JWT_EXPIRES_HOURS"])
-    )
+    expires_at = utcnow() + timedelta(hours=int(current_app.config["JWT_EXPIRES_HOURS"]))
     exp = payload.get("exp")
     if isinstance(exp, (int, float)):
         expires_at = datetime.fromtimestamp(exp, timezone.utc).replace(tzinfo=None)
 
     # Bersihkan entri kedaluwarsa supaya tabel tidak tumbuh tanpa batas.
-    RevokedToken.query.filter(RevokedToken.expires_at < datetime.utcnow()).delete(
+    RevokedToken.query.filter(RevokedToken.expires_at < utcnow()).delete(
         synchronize_session=False
     )
 

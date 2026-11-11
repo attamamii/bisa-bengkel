@@ -13,6 +13,9 @@ Tugas Besar mata kuliah **IPPL** — Semester 5.
 - **UI**: neo-brutalism (border hitam 4px, hard shadow, krem `#FFFDF5`, font Space Grotesk)
 - **Total API**: 42 endpoint, semuanya terdokumentasi otomatis di Swagger UI
 
+> Penjelasan arsitektur lengkap, alasan pemilihan teknologi, dan riwayat revisi
+> dari versi awal sampai sekarang ada di [`docs/ARSITEKTUR.md`](docs/ARSITEKTUR.md).
+
 ---
 
 ## 1. Cara Menjalankan
@@ -32,7 +35,27 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Buka <http://127.0.0.1:5000>.
+Buka <http://127.0.0.1:5000>. Untuk server yang lebih tahan banyak koneksi
+(Waitress, multi-thread, tanpa reloader):
+
+```powershell
+pip install waitress
+$env:USE_WAITRESS="1"; $env:HOST="0.0.0.0"; python run.py
+```
+
+Model AI dimuat lebih awal saat startup (`WARMUP_MODEL=1`, default) agar
+permintaan analisis pertama tidak menunggu impor scikit-learn.
+
+### B2. Docker + MariaDB (uji MySQL tanpa install manual)
+
+```powershell
+docker compose up --build
+```
+
+Compose menyalakan MariaDB 11 dan aplikasi Waitress di port 5000. Ini cara
+paling cepat membuktikan `FOR UPDATE`, `DECIMAL`, dan dialek MySQL berjalan
+sama seperti SQLite. Untuk produksi, ganti secret di `docker-compose.yml` dan
+set `APP_ENV=production`, `AUTO_SEED=false`, lalu jalankan `flask init-db` sekali.
 
 ### C. Mode basis data
 
@@ -107,9 +130,12 @@ Tubes_ippl_bisa/
 │  ├─ extensions.py          # instance SQLAlchemy
 │  ├─ models.py              # User, Vehicle, Ticket, TicketItem, Part, TicketEvent, Analysis
 │  ├─ security.py            # Bcrypt, JWT, guard per peran, ApiError
+│  ├─ queries.py             # eager loading tiket (anti N+1)
+│  ├─ pagination.py          # limit/offset + meta pada endpoint daftar
+│  ├─ timeutils.py           # konversi UTC ↔ WITA untuk laporan
 │  ├─ seed.py                # data master + akun demo
 │  ├─ utils.py               # helper parsing/validasi
-│  ├─ openapi.py             # spec OpenAPI otomatis + Swagger UI
+│  ├─ openapi.py             # spec OpenAPI otomatis + Swagger UI lokal
 │  ├─ ai/
 │  │  ├─ engine.py           # ML (TF-IDF + Naive Bayes) → fallback rule-based → estimasi
 │  │  ├─ train_model.py      # pelatihan: bangkitkan korpus → latih → evaluasi → simpan artefak
@@ -124,18 +150,25 @@ Tubes_ippl_bisa/
 │     └─ notifications.py    # RF-09 (polling kursor)
 ├─ static/
 │  ├─ css/app.css            # design system + ornamen bengkel
-│  └─ js/
-│     ├─ app.js              # router, shell, polling notifikasi
-│     ├─ api.js              # fetch wrapper + penyimpanan token
-│     ├─ ui.js               # ikon, modal, toast, formatter, loading
-│     └─ pages/              # landing, auth, customer, mechanic, admin, nota
+│  ├─ js/
+│  │  ├─ app.js              # router, shell, polling notifikasi
+│  │  ├─ api.js              # fetch wrapper + penyimpanan token
+│  │  ├─ ui.js               # ikon, modal, toast, formatter, loading
+│  │  └─ pages/              # landing, auth, customer, mechanic, admin, nota
+│  └─ vendor/                # Swagger UI + font Space Grotesk (offline)
 ├─ templates/index.html
+├─ docs/
+│  ├─ ARSITEKTUR.md          # penjelasan sistem end-to-end + riwayat revisi
+│  └─ bukti/                 # tangkapan layar untuk laporan
 ├─ tests/
 │  ├─ smoke.py               # 25 uji alur end-to-end API
 │  ├─ fitur_check.py         # 98 uji mandiri 17 RF (happy/bad/blocker)
 │  ├─ testcase_10_fitur.py   # 30 uji sesuai TEST_CASE.txt (normal/anomaly/blocker)
 │  ├─ security_smoke.py      # uji keamanan auth (JWT, rate limit, header, CSV)
+│  ├─ optimization_check.py  # WAL, N+1, pagination, agregasi, aset lokal
 │  └─ gen_schema.py          # bangkitkan schema_mysql.sql dari model
+├─ Dockerfile, docker-compose.yml
+├─ .github/workflows/ci.yml  # lint + 5 skrip uji tiap push/PR
 └─ scripts/
    ├─ backup.py              # backup SQLite/MySQL harian (NFR-13)
    ├─ backup.bat
@@ -254,11 +287,28 @@ python tests\smoke.py           # 25 pemeriksaan alur end-to-end (tanpa perlu se
 python tests\fitur_check.py     # 98 pemeriksaan 17 RF: happy / bad / blocker
 python tests\testcase_10_fitur.py  # 30 kasus sesuai TEST_CASE.txt: normal / anomaly / blocker
 python tests\security_smoke.py  # uji keamanan autentikasi (JWT, rate limit, header, CSV)
+python tests\optimization_check.py  # WAL, N+1, pagination, agregasi SQL, aset lokal
 python tests\gen_schema.py      # regenerasi schema_mysql.sql dari model SQLAlchemy
 ```
 
-Keempat skrip uji memakai basis data SQLite terpisah di folder `tests/`, jadi tidak
+Kelima skrip uji memakai basis data SQLite terpisah di folder `tests/`, jadi tidak
 mengubah data demo di `bisa.db` dan hasilnya konsisten walau dijalankan berulang.
+CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan `ruff` + kelima skrip
+tersebut pada setiap push/PR.
+
+### Optimasi yang sudah diterapkan
+
+| Area | Perubahan | Efek |
+| --- | --- | --- |
+| Query tiket | `joinedload`/`selectinload` di `app/queries.py` | board 35+ tiket tetap ±10–15 query, bukan ratusan |
+| Dashboard | `SUM`/`COUNT`/`GROUP BY` di SQL (`app/api/admin.py`) | tidak lagi memuat semua tiket ke memori |
+| Index | `paid_at`, `created_at`, `(status, created_at)`, `(ticket_id, approval_status)` | laporan & antrean tetap cepat |
+| SQLite | `journal_mode=WAL`, `busy_timeout=5000` (`app/extensions.py`) | tidak mudah "database is locked" saat demo multi-peran |
+| Pagination | `limit`/`offset` + `meta` di endpoint daftar | aman saat data ribuan |
+| Concurrency | lock baris tiket saat bayar, klaim atomik, update approval bersyarat, retry nomor tiket | tidak ada double payment/klaim ganda |
+| Aset | Swagger UI + font Space Grotesk di `static/vendor/` | demo tetap jalan tanpa internet |
+| Frontend | timeout fetch, cegah double submit, polling berhenti saat tab disembunyikan | UI lebih tahan jaringan lambat |
+| AI | reload artefak otomatis saat `damage_model.joblib` berubah | hasil retrain langsung dipakai tanpa restart |
 
 ### Backup manual & penjadwalan
 

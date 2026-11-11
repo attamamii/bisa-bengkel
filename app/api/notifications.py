@@ -15,6 +15,7 @@ interval polling (default 8 detik), jauh di bawah batas NFR-10.
 """
 
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy.orm import joinedload
 
 from ..models import (
     APPROVAL_PENDING,
@@ -34,7 +35,12 @@ MAX_EVENTS = 25
 
 def _visible_query(user):
     """Batasi peristiwa sesuai hak akses peran (NFR-06)."""
-    query = TicketEvent.query.join(Ticket, TicketEvent.ticket_id == Ticket.id)
+    query = (
+        TicketEvent.query.options(
+            joinedload(TicketEvent.ticket), joinedload(TicketEvent.actor)
+        )
+        .join(Ticket, TicketEvent.ticket_id == Ticket.id)
+    )
     if user.role == ROLE_CUSTOMER:
         query = query.filter(Ticket.customer_id == user.id)
     elif user.role == ROLE_MEKANIK:
@@ -49,7 +55,8 @@ def _pending_items(user):
     if user.role != ROLE_CUSTOMER:
         return []
     rows = (
-        TicketItem.query.join(Ticket, TicketItem.ticket_id == Ticket.id)
+        TicketItem.query.options(joinedload(TicketItem.ticket))
+        .join(Ticket, TicketItem.ticket_id == Ticket.id)
         .filter(Ticket.customer_id == user.id, TicketItem.approval_status == APPROVAL_PENDING)
         .order_by(TicketItem.created_at.desc())
         .all()

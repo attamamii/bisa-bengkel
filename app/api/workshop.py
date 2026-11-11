@@ -1,5 +1,7 @@
 """Endpoint sisi bengkel (Mekanik & Admin): antrean, tambahan item, selesai kerja."""
 
+from datetime import timedelta
+
 from flask import Blueprint, g, jsonify, request
 
 from ..extensions import db
@@ -19,8 +21,11 @@ from ..models import (
     Ticket,
     TicketItem,
     log_event,
+    utcnow,
 )
+from ..queries import ticket_query
 from ..security import ApiError, roles_required
+from ..timeutils import today_wita, wita_range_utc
 from ..utils import as_int, clean, json_body, require
 
 bp = Blueprint("workshop", __name__, url_prefix="/api/workshop")
@@ -29,7 +34,7 @@ STAFF = (ROLE_MEKANIK, ROLE_ADMIN)
 
 
 def _ticket_or_404(ticket_id: int) -> Ticket:
-    ticket = db.session.get(Ticket, ticket_id)
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).first()
     if not ticket:
         raise ApiError("Tiket servis tidak ditemukan.", 404)
     return ticket
@@ -48,7 +53,16 @@ def _ensure_assigned(ticket: Ticket, user) -> None:
 @roles_required(*STAFF)
 def board():
     """UC-09: papan tugas mekanik (Kanban)."""
-    tickets = Ticket.query.order_by(Ticket.created_at.asc()).all()
+    tickets = (
+        ticket_query()
+        .filter(
+            Ticket.status.in_(
+                (STATUS_MENUNGGU, STATUS_DIKERJAKAN, STATUS_SELESAI_PENGERJAAN)
+            )
+        )
+        .order_by(Ticket.created_at.asc())
+        .all()
+    )
     buckets = {
         STATUS_MENUNGGU: [],
         STATUS_DIKERJAKAN: [],
@@ -67,12 +81,17 @@ def board():
 
 
 def _today_done() -> int:
-    from datetime import datetime
+    """Jumlah tiket selesai hari ini (WITA) tanpa fungsi DATE() di kolom.
 
-    today = datetime.now().date()
+    Perbandingan rentang `>= awal AND < besok` bisa memakai index; `DATE(kolom)`
+    memaksa full table scan di MySQL maupun SQLite.
+    """
+    today = today_wita()
+    start_utc, end_utc = wita_range_utc(today, today + timedelta(days=1))
     return Ticket.query.filter(
         Ticket.status.in_(("selesai", "selesai_pengerjaan")),
-        db.func.date(Ticket.updated_at) == today,
+        Ticket.updated_at >= start_utc,
+        Ticket.updated_at < end_utc,
     ).count()
 
 
@@ -88,8 +107,24 @@ def claim(ticket_id: int):
     if user.role == ROLE_MEKANIK and ticket.mechanic_id not in (None, user.id):
         raise ApiError("Tiket sudah diklaim mekanik lain.", 409)
 
-    ticket.mechanic_id = user.id if user.role == ROLE_MEKANIK else ticket.mechanic_id
-    ticket.status = STATUS_DIKERJAKAN
+    # Update bersyarat = klaim atomik. Dua mekanik yang menekan "Klaim" pada
+    # saat yang sama hanya menghasilkan satu pemenang; yang kalah mendapat 409.
+    claimed = Ticket.query.filter(
+        Ticket.id == ticket_id, Ticket.status == STATUS_MENUNGGU
+    ).update(
+        {
+            Ticket.status: STATUS_DIKERJAKAN,
+            Ticket.mechanic_id: user.id
+            if user.role == ROLE_MEKANIK
+            else ticket.mechanic_id,
+            Ticket.updated_at: utcnow(),
+        },
+        synchronize_session=False,
+    )
+    if claimed != 1:
+        db.session.rollback()
+        raise ApiError("Tiket ini sudah diambil atau sedang diproses mekanik lain.", 409)
+
     log_event(
         ticket,
         EVENT_CLAIMED,
@@ -97,7 +132,10 @@ def claim(ticket_id: int):
         user,
     )
     db.session.commit()
-    return jsonify({"message": f"Tiket {ticket.code} siap dikerjakan.", "ticket": ticket.to_dict(detail=True)})
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).one()
+    return jsonify(
+        {"message": f"Tiket {ticket.code} siap dikerjakan.", "ticket": ticket.to_dict(detail=True)}
+    )
 
 
 @bp.post("/tickets/<int:ticket_id>/finish")
@@ -128,6 +166,7 @@ def finish(ticket_id: int):
         user,
     )
     db.session.commit()
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).one()
     return jsonify(
         {
             "message": f"Pengerjaan {ticket.code} selesai. Tiket diteruskan ke kasir.",
@@ -202,6 +241,7 @@ def add_item(ticket_id: int):
         user,
     )
     db.session.commit()
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).one()
 
     return (
         jsonify(

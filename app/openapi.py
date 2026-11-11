@@ -217,16 +217,8 @@ SWAGGER_PAGE = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BISA API Docs</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-  <style>
-    body { margin: 0; background: #FFFDF5; font-family: system-ui, sans-serif; }
-    .docs-bar {
-      display: flex; align-items: center; gap: 12px; padding: 14px 20px;
-      background: #FFD93D; border-bottom: 4px solid #000; font-weight: 800;
-    }
-    .docs-bar a { color: #000; }
-    .swagger-ui .topbar { display: none; }
-  </style>
+  <link rel="stylesheet" href="/static/vendor/swagger-ui/swagger-ui.css">
+  <link rel="stylesheet" href="/static/vendor/swagger-ui/docs.css">
 </head>
 <body>
   <div class="docs-bar">
@@ -235,17 +227,8 @@ SWAGGER_PAGE = """<!doctype html>
     <a href="/">← aplikasi</a>
   </div>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
-    window.ui = SwaggerUIBundle({
-      url: "/api/openapi.json",
-      dom_id: "#swagger-ui",
-      deepLinking: true,
-      persistAuthorization: true,
-      docExpansion: "none",
-      defaultModelsExpandDepth: 0,
-    });
-  </script>
+  <script src="/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>
+  <script src="/static/vendor/swagger-ui/swagger-init.js"></script>
 </body>
 </html>
 """

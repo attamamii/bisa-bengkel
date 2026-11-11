@@ -45,9 +45,28 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _database_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 280}
+    if not SQLALCHEMY_DATABASE_URI.startswith("sqlite"):
+        # Pool eksplisit untuk MariaDB/MySQL: cukup untuk puluhan pengguna
+        # bersamaan tanpa membuka koneksi tanpa batas.
+        SQLALCHEMY_ENGINE_OPTIONS.update(
+            pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+            max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
+            pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "30")),
+        )
 
     AUTO_SEED = os.getenv("AUTO_SEED", "true").strip().lower() in {"1", "true", "yes"}
+    # Di produksi/multi-worker, matikan bootstrap otomatis lalu jalankan
+    # `flask init-db` sekali agar tidak ada beberapa worker yang seed bersamaan.
+    SKIP_BOOTSTRAP = os.getenv("SKIP_BOOTSTRAP", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     JSON_SORT_KEYS = False
+
+    HOST = os.getenv("HOST", "127.0.0.1")
+    USE_WAITRESS = os.getenv("USE_WAITRESS", "0").strip().lower() in {"1", "true", "yes"}
+    WAITRESS_THREADS = int(os.getenv("WAITRESS_THREADS", "8"))
 
     # Set 1 HANYA bila aplikasi berada di belakang reverse proxy tepercaya
     # (Nginx/Waitress/Gunicorn). Tanpa ini X-Forwarded-For diabaikan sehingga

@@ -1,0 +1,23 @@
+body {
+  margin: 0;
+  background: #fffdf5;
+  font-family: system-ui, sans-serif;
+}
+
+.docs-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  background: #ffd93d;
+  border-bottom: 4px solid #000;
+  font-weight: 800;
+}
+
+.docs-bar a {
+  color: #000;
+}
+
+.swagger-ui .topbar {
+  display: none;
+}

@@ -1,0 +1,41 @@
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: bisa-root-dev
+      MARIADB_DATABASE: bisa
+      MARIADB_USER: bisa
+      MARIADB_PASSWORD: bisa-dev
+    ports:
+      - "3306:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Nilai ini hanya untuk demo lokal. Ganti dengan secret acak di produksi.
+      APP_ENV: development
+      SECRET_KEY: dev-only-secret-key-ganti-di-produksi-32karakter
+      JWT_SECRET: dev-only-jwt-secret-ganti-di-produksi-32karakter
+      DB_ENGINE: mysql
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: bisa
+      DB_USER: bisa
+      DB_PASSWORD: bisa-dev
+      AUTO_SEED: "true"
+      TRUST_PROXY: "0"
+    ports:
+      - "5000:5000"
+
+volumes:
+  db_data:

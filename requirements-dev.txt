@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# Alat pengembangan & CI
+ruff>=0.6
+coverage>=7.6

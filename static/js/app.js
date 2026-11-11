@@ -143,7 +143,10 @@ async function pollNotifications() {
     notifState.unread += data.events.length;
     toast(notifMessage(data.events[data.events.length - 1]), "info");
     if (canSoftRefresh()) {
-      await route();
+      // Refresh data tanpa melompatkan posisi baca pengguna ke atas.
+      const scrollY = window.scrollY;
+      await route(true);
+      window.scrollTo(0, scrollY);
       return;
     }
   }
@@ -154,6 +157,11 @@ async function pollNotifications() {
   );
 }
 
+function pauseNotifications() {
+  if (notifState.timer) window.clearInterval(notifState.timer);
+  notifState.timer = null;
+}
+
 function startNotifications() {
   if (!session.user || notifState.timer) return;
   notifState.timer = window.setInterval(pollNotifications, NOTIF_INTERVAL_MS);
@@ -161,8 +169,7 @@ function startNotifications() {
 }
 
 function stopNotifications() {
-  if (notifState.timer) window.clearInterval(notifState.timer);
-  notifState.timer = null;
+  pauseNotifications();
   notifState.cursor = 0;
   notifState.ready = false;
   notifState.unread = 0;
@@ -171,7 +178,16 @@ function stopNotifications() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && session.user) pollNotifications();
+  // Hemat resource: hentikan polling saat tab disembunyikan, lalu sinkronkan
+  // sekali ketika pengguna kembali.
+  if (document.hidden) {
+    pauseNotifications();
+    return;
+  }
+  if (session.user) {
+    startNotifications();
+    pollNotifications();
+  }
 });
 
 
@@ -307,7 +323,7 @@ function renderNotFound() {
     </main>`;
 }
 
-async function route() {
+async function route(soft = false) {
   const path = currentPath();
   const { route: match, params } = matchRoute(path);
 
@@ -348,7 +364,9 @@ async function route() {
   highlightNav(path);
 
   const mount = document.getElementById("page");
-  window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+  if (!soft) {
+    window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+  }
 
   try {
     await match.render(mount, params);
@@ -371,7 +389,7 @@ async function route() {
   }
 }
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => route());
 window.addEventListener("DOMContentLoaded", () => {
   if (!location.hash) location.hash = session.user ? homeFor(session.user) : "#/";
   route();

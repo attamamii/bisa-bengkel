@@ -28,9 +28,11 @@ menyentuh lapisan API (belum semua lapisan UI/visual).
 
 1. **Requirement tracing** — 17 RF dan 15 NFR dari SRS (`_SRS_BISA.docx.pdf`) dipetakan
    ke endpoint, file sumber, dan halaman SPA. Semua RF punya bukti implementasi.
-2. **Eksekusi otomatis** — 3 skrip uji dijalankan dari root proyek:
+2. **Eksekusi otomatis** — 5 skrip uji dijalankan dari root proyek:
    `tests/smoke.py` (alur end-to-end), `tests/fitur_check.py` (98 cek terklasifikasi
-   blocker/happy/bad), `tests/security_smoke.py` (JWT, rate limit, header, integritas harga).
+   blocker/happy/bad), `tests/testcase_10_fitur.py` (30 kasus), `tests/security_smoke.py`
+   (JWT, rate limit, header, integritas harga), dan `tests/optimization_check.py`
+   (WAL, N+1, pagination, agregasi, aset lokal).
 3. **Uji lintas peran** — setiap endpoint dipanggil dengan token admin, mekanik, dan
    customer untuk memastikan otorisasi tidak bocor (bukan hanya "happy path satu peran").
 4. **Uji negatif & batas** — input kosong, tipe salah, angka negatif, id tak dikenal,
@@ -39,7 +41,7 @@ menyentuh lapisan API (belum semua lapisan UI/visual).
    benar-benar berjalan dan tidak ada pelanggaran CSP di console.
 
 Cakupan kode: **27 file Python (4.427 baris)** + **9 file JS (3.363 baris)** + `templates/index.html`,
-**39 endpoint API** di 6 blueprint.
+**42 endpoint API** di 6 blueprint (termasuk `/api/docs`, `/api/openapi.json`, dan `/api/health`).
 
 ---
 
@@ -47,11 +49,11 @@ Cakupan kode: **27 file Python (4.427 baris)** + **9 file JS (3.363 baris)** + `
 
 | Aspek | Bobot | Skor | Kontribusi | Alasan skor |
 | --- | --- | ---: | ---: | --- |
-| Fungsional RF-01..RF-17 | 40% | 97% | 38,8 | 17/17 RF jalan & lulus uji. −3% karena RF-04 memakai mesin inferensi rule-based (bukan ML) dan RF-14 memotong stok di level aplikasi (bukan trigger DB) — keduanya deviasi sadar yang terdokumentasi di README 4.3 |
+| Fungsional RF-01..RF-17 | 40% | 97% | 38,8 | 17/17 RF jalan & lulus uji. RF-04 sudah memakai **TF-IDF + Multinomial Naive Bayes** dengan fallback rule-based; -3% tersisa karena RF-14 memotong stok di level aplikasi (bukan trigger DB) — deviasi sadar yang terdokumentasi di README 4.3 |
 | Non-fungsional NFR | 20% | 88% | 17,6 | NFR-04 (uptime 24/7) di luar kendali aplikasi; NFR-12 (≥50 koneksi) belum diuji beban sungguhan |
 | Frontend & UX | 15% | 93% | 14,0 | 6 halaman SPA lengkap, responsif 390 px, kontras & tombol ≥44 px. −7% karena regresi visual belum menyeluruh (baru 2 halaman diverifikasi di browser) |
 | Keamanan & kualitas kode | 10% | 92% | 9,2 | JWT + bcrypt 12 rounds + rate limit + CSP + revokasi token. −8% karena rate limiter masih in-memory per worker (tidak akurat bila multi-worker) |
-| Pengujian & dokumentasi | 10% | 95% | 9,5 | README lengkap, Swagger `/api/docs`, 3 skrip uji, `schema_mysql.sql`. −5% karena belum ada CI otomatis |
+| Pengujian & dokumentasi | 10% | 95% | 9,5 | README lengkap, Swagger `/api/docs`, 5 skrip uji, `schema_mysql.sql`. −5% karena belum ada CI otomatis |
 | Deployment & operasional | 5% | 65% | 3,3 | Skrip backup + Task Scheduler siap, `TRUST_PROXY` sudah ada. −35% karena belum pernah dijalankan end-to-end di MariaDB/MySQL maupun di belakang Waitress+Nginx |
 | **Total** | **100%** | | **92,4 → 92%** | |
 
@@ -131,7 +133,8 @@ telepon sudah diterapkan, versi PyMySQL terpasang memang 1.2.3.
 | 🔥 Tinggi | Jalankan aplikasi di **MariaDB/MySQL sungguhan** (bukan SQLite) memakai `schema_mysql.sql`, lalu ulangi ketiga skrip uji | menutup risiko terbesar: perbedaan dialek SQL, `FOR UPDATE`, tipe `DECIMAL` |
 | 🔥 Tinggi | Uji beban **50 koneksi bersamaan** (Locust/k6) dengan Waitress multi-worker → buktikan NFR-12 | NFR-12 dari ⚠️ jadi ✅ |
 | 🟠 Sedang | Lengkapi **±78 test case manual** di matriks Bagian 7 (regresi UI 6 halaman × 3 peran, cek visual, race condition) | dokumen uji format dosen 170/170 terisi |
-| 🟠 Sedang | Tambah **CI** (GitHub Actions: jalankan 3 skrip uji tiap push) | mencegah regresi otomatis |
+| ✅ Selesai | **CI GitHub Actions** + `ruff` + 5 skrip uji (termasuk `optimization_check.py`) | regresi otomatis terdeteksi tiap push |
+| ✅ Selesai | **Optimasi performa**: eager loading (N+1), agregasi SQL dashboard, pagination, index, WAL SQLite, self-host aset | query board tetap datar; demo aman tanpa internet |
 | 🟡 Rendah | Rate limiter pindah ke Redis/DB agar akurat saat multi-worker | skor keamanan naik |
 | 🟡 Rendah | Endpoint pembatalan tiket (`STATUS_DIBATALKAN` sudah ada di model, belum diekspos) | bukan requirement SRS, nilai tambah |
 

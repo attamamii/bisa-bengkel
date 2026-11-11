@@ -265,7 +265,18 @@ check("X-Frame-Options aktif", headers.get("X-Frame-Options") == "DENY", dict(he
 check("CSP aktif di halaman API", "default-src 'self'" in (headers.get("Content-Security-Policy") or ""), dict(headers))
 
 code, _, headers = call("get", "/api/docs", ip="10.10.0.15")
-check("CSP docs mengizinkan unpkg", "https://unpkg.com" in (headers.get("Content-Security-Policy") or ""), dict(headers))
+csp_docs = headers.get("Content-Security-Policy") or ""
+check(
+    "CSP docs memakai aset lokal (tanpa CDN)",
+    "https://unpkg.com" not in csp_docs and "script-src 'self'" in csp_docs,
+    dict(headers),
+)
+check(
+    "aset Swagger UI tersedia lokal",
+    (PROJECT_ROOT / "static" / "vendor" / "swagger-ui" / "swagger-ui-bundle.js").exists()
+    and (PROJECT_ROOT / "static" / "vendor" / "swagger-ui" / "swagger-ui.css").exists(),
+    "static/vendor/swagger-ui",
+)
 
 code, _, headers = call("get", "/", ip="10.10.0.15")
 check("halaman utama memakai CSP ketat", "script-src 'self'" in (headers.get("Content-Security-Policy") or ""), dict(headers))

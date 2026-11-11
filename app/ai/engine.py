@@ -14,6 +14,7 @@ tagihan tidak pernah berasal dari teks keluhan.
 """
 
 import re
+import threading
 import unicodedata
 from decimal import Decimal
 from pathlib import Path
@@ -31,25 +32,38 @@ ML_MIN_PROBABILITY = 0.45   # di bawah ini model dianggap tidak yakin
 ML_MIN_SECONDARY = 0.15     # ambang kandidat kedua dan ketiga
 UNKNOWN_LABEL = "INSPEKSI"
 
-_model_cache = {"loaded": False, "artifact": None}
+_model_cache = {"mtime": None, "artifact": None}
+_model_lock = threading.Lock()
 
 
 def _load_model():
-    """Muat artefak model sekali saja; kembalikan None bila tidak tersedia."""
-    if _model_cache["loaded"]:
-        return _model_cache["artifact"]
-    _model_cache["loaded"] = True
-    artifact = None
-    try:
-        import joblib
+    """Muat artefak model; otomatis reload bila file berubah.
 
-        candidate = joblib.load(MODEL_PATH)
-        if isinstance(candidate, dict) and candidate.get("pipeline") is not None:
-            artifact = candidate
-    except Exception:
+    Pemeriksaan mtime membuat hasil `train_model.py` langsung dipakai tanpa
+    restart server. Lock mencegah dua thread memuat artefak bersamaan.
+    """
+    try:
+        mtime = MODEL_PATH.stat().st_mtime
+    except OSError:
+        mtime = None
+
+    with _model_lock:
+        if mtime is not None and _model_cache["mtime"] == mtime:
+            return _model_cache["artifact"]
+
         artifact = None
-    _model_cache["artifact"] = artifact
-    return artifact
+        if mtime is not None:
+            try:
+                import joblib
+
+                candidate = joblib.load(MODEL_PATH)
+                if isinstance(candidate, dict) and candidate.get("pipeline") is not None:
+                    artifact = candidate
+            except Exception:
+                artifact = None
+        _model_cache["mtime"] = mtime
+        _model_cache["artifact"] = artifact
+        return artifact
 
 
 def _normalize(text: str) -> str:
@@ -144,6 +158,25 @@ def _ml_analysis(text: str):
     if not selected:
         return None
     return selected, confidence, top_probability
+
+
+def engine_status() -> dict:
+    """Status mesin diagnosis untuk health check (tanpa membocorkan isi model)."""
+    artifact = _load_model()
+    if not artifact:
+        return {
+            "loaded": False,
+            "classifier": "rule-based",
+            "artifact": MODEL_PATH.name,
+            "accuracy": None,
+        }
+    return {
+        "loaded": True,
+        "classifier": artifact.get("algorithm", "TF-IDF + Naive Bayes"),
+        "artifact": MODEL_PATH.name,
+        "accuracy": artifact.get("accuracy"),
+        "unknown_label": artifact.get("unknown_label", UNKNOWN_LABEL),
+    }
 
 
 def _engine_info(method: str) -> dict:

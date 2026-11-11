@@ -1,0 +1,43 @@
+name: BISA CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint (bug-level)
+        run: ruff check app tests scripts
+
+      - name: Compile check
+        run: python -m compileall -q app tests scripts
+
+      - name: End-to-end smoke
+        run: python tests/smoke.py
+
+      - name: Functional checks (17 RF)
+        run: python tests/fitur_check.py
+
+      - name: Test case matrix (10 features)
+        run: python tests/testcase_10_fitur.py
+
+      - name: Security checks
+        run: python tests/security_smoke.py
+
+      - name: Optimization checks
+        run: python tests/optimization_check.py

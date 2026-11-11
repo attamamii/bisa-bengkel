@@ -3,10 +3,11 @@
 Mencakup UC-06 (buat tiket), UC-07 (respon approval), UC-13 (nota digital).
 """
 
-from datetime import datetime
 from decimal import Decimal
 
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from ..extensions import db
 from ..models import (
@@ -31,7 +32,10 @@ from ..models import (
     log_event,
     money,
 )
+from ..pagination import paginate
+from ..queries import ticket_query
 from ..security import ApiError, auth_required, roles_required
+from ..timeutils import now_wita
 from ..utils import as_int, clean, json_body, require
 
 
@@ -39,14 +43,30 @@ bp = Blueprint("tickets", __name__, url_prefix="/api/tickets")
 
 
 def generate_ticket_code() -> str:
-    today = datetime.now().strftime("%y%m%d")
-    prefix = f"BISA-{today}-"
-    count = Ticket.query.filter(Ticket.code.like(f"{prefix}%")).count() + 1
-    while True:
-        code = f"{prefix}{count:03d}"
+    """Buat nomor tiket berurutan berdasarkan nomor terbesar hari itu.
+
+    Pemanggil tetap harus siap menerima IntegrityError: antara query dan commit
+    selalu ada celah race. `create_ticket()` mengulang transaksi beberapa kali
+    bila nomor yang dihasilkan ternyata sudah dipakai request lain.
+    """
+    prefix = f"BISA-{now_wita().strftime('%y%m%d')}-"
+    last = (
+        db.session.query(func.max(Ticket.code))
+        .filter(Ticket.code.like(f"{prefix}%"))
+        .scalar()
+    )
+    start = 1
+    if last:
+        try:
+            start = int(str(last).rsplit("-", 1)[-1]) + 1
+        except (TypeError, ValueError):
+            start = 1
+
+    for number in range(start, start + 1000):
+        code = f"{prefix}{number:03d}"
         if not Ticket.query.filter_by(code=code).first():
             return code
-        count += 1
+    raise ApiError("Tidak dapat membuat nomor tiket baru. Coba lagi.", 409)
 
 
 def get_ticket_or_404(ticket_id: int) -> Ticket:
@@ -71,7 +91,7 @@ def _notify_pending(ticket: Ticket) -> int:
 @auth_required
 def list_tickets():
     user = g.current_user
-    query = Ticket.query
+    query = ticket_query()
 
     if user.role == ROLE_CUSTOMER:
         query = query.filter(Ticket.customer_id == user.id)
@@ -92,14 +112,16 @@ def list_tickets():
     if status:
         query = query.filter(Ticket.status == status)
 
-    tickets = query.order_by(Ticket.created_at.desc()).all()
-    return jsonify({"tickets": [t.to_dict() for t in tickets]})
+    tickets, meta = paginate(query.order_by(Ticket.created_at.desc()))
+    return jsonify({"tickets": [t.to_dict() for t in tickets], "meta": meta})
 
 
 @bp.get("/<int:ticket_id>")
 @auth_required
 def ticket_detail(ticket_id: int):
-    ticket = get_ticket_or_404(ticket_id)
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).first()
+    if not ticket:
+        raise ApiError("Tiket servis tidak ditemukan.", 404)
     ensure_can_view(ticket, g.current_user)
     return jsonify({"ticket": ticket.to_dict(detail=True)})
 
@@ -137,98 +159,126 @@ def create_ticket():
     if not isinstance(items_payload, list) or not items_payload:
         raise ApiError("Estimasi biaya belum tersedia. Jalankan analisis keluhan dahulu.", 400)
 
-    ticket = Ticket(
-        code=generate_ticket_code(),
-        customer_id=user.id,
-        vehicle_id=vehicle.id,
-        complaint=complaint,
-        status=STATUS_MENUNGGU,
-        estimate_min=0,
-        estimate_max=0,
-        total_amount=0,
-    )
-    db.session.add(ticket)
-    db.session.flush()
+    # Simpan data yang stabil; objek ORM bisa kedaluwarsa setelah rollback.
+    user_id = user.id
+    vehicle_id = vehicle.id
+    plate_number = vehicle.plate_number
 
-    # Harga & nama item TIDAK dipercaya dari klien (NFR-06). Setiap item wajib
-    # merujuk sparepart/jasa pada katalog, lalu nilainya diambil dari basis data
-    # agar tagihan tidak bisa ditekan lewat manipulasi body request.
-    total = Decimal("0")
-    for raw in items_payload:
-        if not isinstance(raw, dict):
-            raise ApiError(
-                "Format item estimasi tidak valid.",
-                400,
-                {"items": "Item estimasi harus berupa objek."},
-            )
+    def build_ticket() -> Ticket:
+        ticket = Ticket(
+            code=generate_ticket_code(),
+            customer_id=user_id,
+            vehicle_id=vehicle_id,
+            complaint=complaint,
+            status=STATUS_MENUNGGU,
+            estimate_min=0,
+            estimate_max=0,
+            total_amount=0,
+        )
+        db.session.add(ticket)
+        db.session.flush()
 
-        qty = as_int(raw.get("qty") or 1, "Jumlah", minimum=1)
-        if qty > 999:
-            raise ApiError("Jumlah item maksimal 999.", 400, {"items": "Jumlah terlalu besar."})
-
-        part_id = raw.get("part_id")
-        service_id = raw.get("service_id")
-
-        if part_id:
-            part = db.session.get(Part, as_int(part_id, "Sparepart"))
-            if not part:
+        # Harga & nama item TIDAK dipercaya dari klien (NFR-06). Setiap item
+        # wajib merujuk sparepart/jasa pada katalog, lalu nilainya diambil dari
+        # basis data agar tagihan tidak bisa ditekan lewat body request.
+        total = Decimal("0")
+        for raw in items_payload:
+            if not isinstance(raw, dict):
                 raise ApiError(
-                    "Sparepart pada estimasi tidak ditemukan.",
-                    404,
-                    {"items": "Sparepart tidak ditemukan."},
+                    "Format item estimasi tidak valid.",
+                    400,
+                    {"items": "Item estimasi harus berupa objek."},
                 )
-            item = TicketItem(
-                ticket_id=ticket.id,
-                kind="part",
-                part_id=part.id,
-                name=part.name[:160],
-                qty=qty,
-                unit_price=part.price,
-                source=ITEM_ESTIMASI,
-                approval_status=APPROVAL_APPROVED,
-            )
-            total += Decimal(part.price) * qty
-        elif service_id:
-            service = db.session.get(Service, as_int(service_id, "Jasa"))
-            if not service:
+
+            qty = as_int(raw.get("qty") or 1, "Jumlah", minimum=1)
+            if qty > 999:
                 raise ApiError(
-                    "Jasa pada estimasi tidak ditemukan.",
-                    404,
-                    {"items": "Jasa tidak ditemukan."},
+                    "Jumlah item maksimal 999.", 400, {"items": "Jumlah terlalu besar."}
                 )
-            item = TicketItem(
-                ticket_id=ticket.id,
-                kind="service",
-                service_id=service.id,
-                name=service.name[:160],
-                qty=qty,
-                unit_price=service.price,
-                source=ITEM_ESTIMASI,
-                approval_status=APPROVAL_APPROVED,
-            )
-            total += Decimal(service.price) * qty
-        else:
-            raise ApiError(
-                "Item estimasi harus merujuk sparepart atau jasa pada katalog.",
-                400,
-                {"items": "Item tanpa referensi katalog tidak diterima."},
-            )
 
-        db.session.add(item)
+            part_id = raw.get("part_id")
+            service_id = raw.get("service_id")
 
-    # Estimasi awal juga diturunkan dari total resmi, bukan angka kiriman klien.
-    ticket.estimate_min = money(total * Decimal("0.95"))
-    ticket.estimate_max = money(total * Decimal("1.15"))
-    ticket.total_amount = total
+            if part_id:
+                part = db.session.get(Part, as_int(part_id, "Sparepart"))
+                if not part:
+                    raise ApiError(
+                        "Sparepart pada estimasi tidak ditemukan.",
+                        404,
+                        {"items": "Sparepart tidak ditemukan."},
+                    )
+                item = TicketItem(
+                    ticket_id=ticket.id,
+                    kind="part",
+                    part_id=part.id,
+                    name=part.name[:160],
+                    qty=qty,
+                    unit_price=part.price,
+                    source=ITEM_ESTIMASI,
+                    approval_status=APPROVAL_APPROVED,
+                )
+                total += Decimal(part.price) * qty
+            elif service_id:
+                service = db.session.get(Service, as_int(service_id, "Jasa"))
+                if not service:
+                    raise ApiError(
+                        "Jasa pada estimasi tidak ditemukan.",
+                        404,
+                        {"items": "Jasa tidak ditemukan."},
+                    )
+                item = TicketItem(
+                    ticket_id=ticket.id,
+                    kind="service",
+                    service_id=service.id,
+                    name=service.name[:160],
+                    qty=qty,
+                    unit_price=service.price,
+                    source=ITEM_ESTIMASI,
+                    approval_status=APPROVAL_APPROVED,
+                )
+                total += Decimal(service.price) * qty
+            else:
+                raise ApiError(
+                    "Item estimasi harus merujuk sparepart atau jasa pada katalog.",
+                    400,
+                    {"items": "Item tanpa referensi katalog tidak diterima."},
+                )
 
-    log_event(
-        ticket,
-        EVENT_CREATED,
-        f"Tiket dibuat untuk {vehicle.plate_number} dari hasil analisis keluhan.",
-        user,
-    )
+            db.session.add(item)
 
-    db.session.commit()
+        # Estimasi awal diturunkan dari total resmi, bukan angka kiriman klien.
+        ticket.estimate_min = money(total * Decimal("0.95"))
+        ticket.estimate_max = money(total * Decimal("1.15"))
+        ticket.total_amount = total
+
+        log_event(
+            ticket,
+            EVENT_CREATED,
+            f"Tiket dibuat untuk {plate_number} dari hasil analisis keluhan.",
+            user,
+        )
+        return ticket
+
+    # Nomor tiket berbasis urutan selalu punya celah race. Ulangi transaksi
+    # bila unique constraint menolak nomor yang baru saja dibuat request lain.
+    ticket = None
+    for attempt in range(5):
+        try:
+            ticket = build_ticket()
+            db.session.commit()
+            break
+        except IntegrityError:
+            db.session.rollback()
+            if attempt == 4:
+                raise ApiError(
+                    "Nomor tiket bentrok karena banyak permintaan bersamaan. "
+                    "Silakan coba lagi.",
+                    409,
+                )
+
+    # Setelah commit, relasi dimuat ulang dengan eager loading agar respons
+    # tidak memicu N+1 dan tetap konsisten dengan data yang tersimpan.
+    ticket = ticket_query(detail=True).filter_by(id=ticket.id).one()
     return (
         jsonify(
             {
@@ -263,21 +313,35 @@ def decide_item(ticket_id: int):
     if item.approval_status != APPROVAL_PENDING:
         raise ApiError("Item ini sudah direspons sebelumnya.", 409)
 
-    item.approval_status = decision
+    item_name = item.name
+    item_subtotal = item.subtotal
+
+    # Update bersyarat: hanya berhasil bila item masih `pending`. Dua klik
+    # "Setuju" yang datang bersamaan tidak bisa mengubah total dua kali.
+    changed = TicketItem.query.filter_by(
+        id=item.id, ticket_id=ticket.id, approval_status=APPROVAL_PENDING
+    ).update({TicketItem.approval_status: decision}, synchronize_session="fetch")
+    if changed != 1:
+        db.session.rollback()
+        raise ApiError("Item ini sudah direspons sebelumnya.", 409)
+
     ticket.recalculate_total()
 
     label = "disetujui" if decision == APPROVAL_APPROVED else "ditolak"
     log_event(
         ticket,
         EVENT_ITEM_APPROVED if decision == APPROVAL_APPROVED else EVENT_ITEM_REJECTED,
-        f"Customer {label} item '{item.name}' (Rp {money(item.subtotal):,.0f}).".replace(",", "."),
+        f"Customer {label} item '{item_name}' (Rp {money(item_subtotal):,.0f}).".replace(
+            ",", "."
+        ),
         user,
     )
     db.session.commit()
+    ticket = ticket_query(detail=True).filter_by(id=ticket.id).one()
 
     return jsonify(
         {
-            "message": f"Item '{item.name}' {label}. Total tagihan diperbarui.",
+            "message": f"Item '{item_name}' {label}. Total tagihan diperbarui.",
             "ticket": ticket.to_dict(detail=True),
         }
     )
@@ -287,7 +351,9 @@ def decide_item(ticket_id: int):
 @auth_required
 def nota(ticket_id: int):
     """UC-13: data nota digital (dipakai untuk pratinjau & cetak)."""
-    ticket = get_ticket_or_404(ticket_id)
+    ticket = ticket_query(detail=True).filter_by(id=ticket_id).first()
+    if not ticket:
+        raise ApiError("Tiket servis tidak ditemukan.", 404)
     user = g.current_user
     if user.role == ROLE_CUSTOMER and ticket.customer_id != user.id:
         raise ApiError("Anda tidak berhak melihat nota ini.", 403)
