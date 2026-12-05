@@ -85,7 +85,7 @@ laptop pengembang":
 | Frontend menggantung saat jaringan lambat | Timeout 15 dtk + `AbortController`, cegah double submit |
 | Polling notifikasi terus jalan di tab tersembunyi | Polling berhenti saat `document.hidden`, sinkron saat kembali |
 | Retrain model butuh restart | Reload artefak berbasis `mtime` + lock thread |
-| Tidak ada CI / deploy | `ruff`, GitHub Actions, Dockerfile, `docker-compose.yml` (MariaDB + Waitress) |
+| Tidak ada CI / deploy | `ruff`, GitHub Actions, Waitress, dan `schema_mysql.sql` sebagai rujukan DDL MySQL |
 
 ---
 
@@ -103,13 +103,14 @@ laptop pengembang":
 | Frontend | Vanilla JS ES Modules | — | Tanpa build step; mudah dibaca dosen; cukup untuk 6 halaman |
 | Styling | CSS custom (neo-brutalism) | — | Identitas visual jelas, tanpa framework berat |
 | Server produksi | Waitress | 3.0 | WSGI multi-thread, berjalan baik di Windows maupun Linux |
-| Kontainer | Docker + Compose | — | Membuktikan jalur MariaDB tanpa instalasi manual |
 | CI | GitHub Actions + ruff | — | Regresi terdeteksi tiap push |
 | Dokumentasi API | OpenAPI 3 + Swagger UI lokal | — | Kontrak API terbaca manusia dan mesin |
 
 **Yang sengaja tidak dipakai:** React/Vue (butuh build tool), Redis (menambah
 infrastruktur), Alembic (skema masih kecil dan dibuat dari model), dan ORM
 async. Semua itu bisa ditambahkan nanti tanpa membongkar arsitektur.
+Deployment produksi memakai PythonAnywhere + virtualenv; langkah lengkapnya
+ada di `PANDUAN_DEPLOY.md`.
 
 ---
 
@@ -192,7 +193,6 @@ Tubes_ippl_bisa/
 ├── tests/                 # 5 skrip uji + generator skema
 ├── docs/ARSITEKTUR.md     # dokumen ini
 ├── scripts/backup.py
-├── Dockerfile, docker-compose.yml
 ├── .github/workflows/ci.yml
 ├── requirements.txt, requirements-dev.txt
 └── run.py                 # entry point Flask/Waitress + warmup model
@@ -433,8 +433,9 @@ Flask. Konsekuensinya, perubahan UI langsung terlihat setelah refresh.
 
 Catatan jujur: `FOR UPDATE` **tidak berefek di SQLite** (diabaikan). Di SQLite,
 keamanan bergantung pada satu penulis dan update bersyarat. Jalur lock sebenarnya
-baru terbukti saat dijalankan di MariaDB/MySQL (tersedia lewat Docker Compose,
-belum dieksekusi pada lingkungan pengembangan ini).
+baru terbukti saat dijalankan di MariaDB/MySQL (pasang server MariaDB/MySQL
+secara manual lalu set `DB_ENGINE=mysql`; belum dieksekusi pada lingkungan
+pengembangan ini).
 
 ---
 
@@ -447,7 +448,6 @@ belum dieksekusi pada lingkungan pengembangan ini).
 | Windows cepat | `Jalankan BISA.bat` | demo di laptop |
 | Manual dev | `python run.py` | pengembangan |
 | Waitress | `USE_WAITRESS=1 python run.py` | multi-thread, tanpa reloader |
-| Docker + MariaDB | `docker compose up --build` | membuktikan jalur MySQL |
 | Multi-worker | `SKIP_BOOTSTRAP=1` + `flask init-db` sekali | produksi |
 
 ### 12.2 Konfigurasi penting
@@ -510,7 +510,8 @@ Status terakhir di lingkungan pengembangan: **25/25, 98/98, 30/30, 49/49,
 ## 14. Batasan yang masih ada
 
 1. **MariaDB/MySQL belum dieksekusi di mesin ini.** Jalur kode, dialek, pool,
-   dan `FOR UPDATE` sudah disiapkan; Docker Compose tersedia untuk membuktikan.
+   dan `FOR UPDATE` sudah disiapkan; pembuktiannya perlu memasang MariaDB/MySQL
+   manual lalu menjalankan dengan `DB_ENGINE=mysql`.
 2. **Uji beban ≥50 koneksi belum dijalankan.** Yang ada baru uji query count
    dan pagination, bukan benchmark konkurensi penuh.
 3. **Rate limiter masih in-memory per proses.** Bila aplikasi dijalankan

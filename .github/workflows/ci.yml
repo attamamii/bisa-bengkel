@@ -22,10 +22,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint (bug-level)
-        run: ruff check app tests scripts
+        run: ruff check app tests scripts wsgi.py
 
       - name: Compile check
-        run: python -m compileall -q app tests scripts
+        run: python -m compileall -q app tests scripts wsgi.py
 
       - name: End-to-end smoke
         run: python tests/smoke.py

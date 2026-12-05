@@ -1,3 +1,6 @@
+# Catatan deploy: PythonAnywhere sudah menyediakan uWSGI sebagai WSGI server,
+# jadi gunicorn tidak diperlukan. Waitress di bagian bawah hanya dipakai untuk
+# menjalankan `python run.py` di lokal atau di VPS/produksi ringan non-PythonAnywhere.
 Flask==3.1.3
 Flask-SQLAlchemy==3.1.1
 SQLAlchemy==2.1.5

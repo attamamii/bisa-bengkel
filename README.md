@@ -46,17 +46,6 @@ $env:USE_WAITRESS="1"; $env:HOST="0.0.0.0"; python run.py
 Model AI dimuat lebih awal saat startup (`WARMUP_MODEL=1`, default) agar
 permintaan analisis pertama tidak menunggu impor scikit-learn.
 
-### B2. Docker + MariaDB (uji MySQL tanpa install manual)
-
-```powershell
-docker compose up --build
-```
-
-Compose menyalakan MariaDB 11 dan aplikasi Waitress di port 5000. Ini cara
-paling cepat membuktikan `FOR UPDATE`, `DECIMAL`, dan dialek MySQL berjalan
-sama seperti SQLite. Untuk produksi, ganti secret di `docker-compose.yml` dan
-set `APP_ENV=production`, `AUTO_SEED=false`, lalu jalankan `flask init-db` sekali.
-
 ### C. Mode basis data
 
 | Mode | Konfigurasi `.env` | Kapan dipakai |
@@ -64,9 +53,13 @@ set `APP_ENV=production`, `AUTO_SEED=false`, lalu jalankan `flask init-db` sekal
 | **MariaDB/MySQL** (sesuai SRS) | `DB_ENGINE=mysql` + `DB_HOST/PORT/NAME/USER/PASSWORD` | Demo & penilaian |
 | **SQLite** (praktis) | `DB_ENGINE=sqlite` | Ngoding cepat, tanpa server DB |
 
-Salin `.env.example` menjadi `.env` lalu isi `SECRET_KEY` dan `JWT_SECRET` dengan string acak.
-Data master (jasa, sparepart) dan akun demo dibuat otomatis saat database masih kosong
-(`AUTO_SEED=true`).
+`.env.example` kini berisi template **produksi** untuk PythonAnywhere. Untuk
+pengembangan lokal, salin menjadi `.env` lalu ubah `APP_ENV=development`,
+`AUTO_SEED=true`, `SKIP_BOOTSTRAP=0`, dan `TRUST_PROXY=0`, serta isi
+`SECRET_KEY` dan `JWT_SECRET` dengan string acak. Untuk MySQL, ubah
+`DB_ENGINE=mysql` dan isi `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, serta
+`DB_PASSWORD`. Data master (jasa, sparepart) dan akun demo dibuat otomatis
+saat database masih kosong (`AUTO_SEED=true`).
 
 Untuk menyiapkan database MySQL dari nol:
 
@@ -76,6 +69,14 @@ python run.py
 ```
 
 `schema_mysql.sql` tersedia sebagai rujukan struktur 9 tabel bila dosen meminta DDL eksplisit.
+
+### D. Deploy produksi (PythonAnywhere)
+
+Untuk deploy ke PythonAnywhere dengan SQLite persisten, ikuti
+[`PANDUAN_DEPLOY.md`](PANDUAN_DEPLOY.md). Ringkasnya: clone repo, buat
+virtualenv, install `requirements.txt`, isi `.env` produksi, jalankan
+`flask --app run.py init-db` sekali, lalu arahkan file WSGI PythonAnywhere ke
+`wsgi.py` proyek.
 
 ### Akun demo
 
@@ -120,6 +121,8 @@ customer dulu, dan tagihan akhir dihitung ulang otomatis berdasarkan keputusan i
 ```
 Tubes_ippl_bisa/
 ├─ run.py                    # entry point (python run.py)
+├─ wsgi.py                   # entry point WSGI (PythonAnywhere/server WSGI)
+├─ PANDUAN_DEPLOY.md         # panduan deploy PythonAnywhere + SQLite
 ├─ Jalankan BISA.bat         # launcher Windows
 ├─ requirements.txt
 ├─ schema_mysql.sql          # DDL 9 tabel (rujukan)
@@ -167,7 +170,6 @@ Tubes_ippl_bisa/
 │  ├─ security_smoke.py      # uji keamanan auth (JWT, rate limit, header, CSV)
 │  ├─ optimization_check.py  # WAL, N+1, pagination, agregasi, aset lokal
 │  └─ gen_schema.py          # bangkitkan schema_mysql.sql dari model
-├─ Dockerfile, docker-compose.yml
 ├─ .github/workflows/ci.yml  # lint + 5 skrip uji tiap push/PR
 └─ scripts/
    ├─ backup.py              # backup SQLite/MySQL harian (NFR-13)
