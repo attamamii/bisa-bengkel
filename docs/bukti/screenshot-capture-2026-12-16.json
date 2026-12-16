@@ -1,0 +1,236 @@
+{
+  "captured_at_wita": "2026-12-16T14:56:38+08:00",
+  "base_url": "https://attamami.pythonanywhere.com",
+  "desktop_viewport": "1440x900",
+  "mobile_viewport": "390x844",
+  "new_ticket_id": 8,
+  "nota_ticket_id": 7,
+  "invoice_number": "INV-261216-0007",
+  "screenshots": [
+    {
+      "file": "01-landing.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/",
+      "width": 1440,
+      "height": 2428,
+      "bytes": 343876,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "12-mobile-landing.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/",
+      "width": 390,
+      "height": 844,
+      "bytes": 59659,
+      "full_page": false,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "02-login.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/login",
+      "width": 1440,
+      "height": 913,
+      "bytes": 79162,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "03-customer-beranda.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/customer",
+      "width": 1440,
+      "height": 1682,
+      "bytes": 175795,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "04-ai-diagnosis.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/customer",
+      "width": 1440,
+      "height": 2244,
+      "bytes": 228961,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "05-ai-fallback.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/customer",
+      "width": 1440,
+      "height": 2200,
+      "bytes": 238937,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "07-mekanik-board.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/mekanik",
+      "width": 1440,
+      "height": 924,
+      "bytes": 82794,
+      "full_page": true,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "13-mobile-board.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/mekanik",
+      "width": 390,
+      "height": 844,
+      "bytes": 42618,
+      "full_page": false,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "06-tiket-pending-approval.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/customer",
+      "width": 1440,
+      "height": 1978,
+      "bytes": 211406,
+      "full_page": true,
+      "note": "tiket 8",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "08-admin-kasir.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/admin/kasir",
+      "width": 1440,
+      "height": 900,
+      "bytes": 66817,
+      "full_page": true,
+      "note": "tiket siap bayar: 2",
+      "problems": [],
+      "http_errors": [
+        {
+          "status": 401,
+          "url": "https://attamami.pythonanywhere.com/api/notifications",
+          "type": "client"
+        }
+      ]
+    },
+    {
+      "file": "09-nota-digital.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/#/nota/7",
+      "width": 1440,
+      "height": 1006,
+      "bytes": 90267,
+      "full_page": true,
+      "note": "INV-261216-0007",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "10-health.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/api/health",
+      "width": 1440,
+      "height": 900,
+      "bytes": 14893,
+      "full_page": false,
+      "note": "status=ok, database=ok",
+      "problems": [],
+      "http_errors": []
+    },
+    {
+      "file": "11-api-docs.png",
+      "status": "OK",
+      "url": "https://attamami.pythonanywhere.com/api/docs#/auth",
+      "width": 1440,
+      "height": 900,
+      "bytes": 68353,
+      "full_page": false,
+      "note": "",
+      "problems": [],
+      "http_errors": []
+    }
+  ],
+  "missing_files": [],
+  "failed_screenshots": [],
+  "stages": [
+    {
+      "stage": "landing (desktop + mobile)",
+      "status": "ok"
+    },
+    {
+      "stage": "halaman login",
+      "status": "ok"
+    },
+    {
+      "stage": "beranda customer",
+      "status": "ok"
+    },
+    {
+      "stage": "diagnosis AI",
+      "status": "ok"
+    },
+    {
+      "stage": "fallback AI",
+      "status": "ok"
+    },
+    {
+      "stage": "papan mekanik (desktop + mobile)",
+      "status": "ok"
+    },
+    {
+      "stage": "tiket menunggu persetujuan",
+      "status": "ok"
+    },
+    {
+      "stage": "kasir admin",
+      "status": "ok"
+    },
+    {
+      "stage": "nota digital",
+      "status": "ok"
+    },
+    {
+      "stage": "health check",
+      "status": "ok"
+    },
+    {
+      "stage": "dokumentasi API",
+      "status": "ok"
+    }
+  ],
+  "failures": [],
+  "warnings": [
+    "08-admin-kasir.png: respons HTTP 4xx (401)"
+  ],
+  "http_errors": [
+    {
+      "status": 401,
+      "url": "https://attamami.pythonanywhere.com/api/notifications",
+      "type": "client"
+    }
+  ],
+  "manual_screenshots": [
+    "PythonAnywhere Error Log (diperiksa manual di dashboard)",
+    "GitHub Actions (diperiksa manual di tab Actions)"
+  ]
+}

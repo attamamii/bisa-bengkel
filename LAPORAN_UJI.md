@@ -7,8 +7,8 @@
 > **Status terbaru (16 Desember 2026):** aplikasi sudah **live di publik** di
 > `https://attamami.pythonanywhere.com` dengan SQLite persisten (`bisa.db`).
 > Verifikasi produksi 1 alur E2E bersih: **36/36 cek PASS**; 5 suite lokal:
-> **212/212 PASS**. Bukti lengkap ada di Bagian 10 dan
-> `docs/bukti/produksi-2026-12-16.json`.
+> **212/212 PASS**. Bukti lengkap ada di Bagian 10, `docs/bukti/produksi-2026-12-16.json`,
+> dan **13 screenshot produksi** desktop/mobile di `docs/bukti/` (semua OK, tanpa 500/blank).
 
 ---
 
@@ -23,7 +23,7 @@
 | Bug ditemukan saat audit | **5** temuan audit awal (semua diperbaiki) + **0 bug blocker baru** saat verifikasi produksi |
 | URL publik | `https://attamami.pythonanywhere.com` (health: `/api/health`) |
 | Database produksi | SQLite persisten `bisa.db` di PythonAnywhere (deviasi sadar dari MariaDB SRS) |
-| Sisa pekerjaan menuju 100% | 7% (MySQL, uji beban 50 koneksi, ±78 kasus manual, bukti reload & backup produksi) |
+| Sisa pekerjaan menuju 100% | 7% (MySQL/MariaDB live, uji beban 50 koneksi, backup/restore produksi, cek Error Log manual, sebagian kasus manual non-UI) |
 
 **Angka 93% itu bukan tebakan.** Rinciannya di Bagian 2. Yang menahan dari 100% bukan
 fitur yang belum jadi, tapi hal-hal "kelas produksi": belum pernah dijalankan di
@@ -146,8 +146,9 @@ telepon sudah diterapkan, versi PyMySQL terpasang memang 1.2.3.
 | 🟡 Rendah | Rate limiter pindah ke Redis/DB agar akurat saat multi-worker | skor keamanan naik |
 | 🟡 Rendah | Endpoint pembatalan tiket (`STATUS_DIBATALKAN` sudah ada di model, belum diekspos) | bukan requirement SRS, nilai tambah |
 | ✅ Selesai | **Deploy publik PythonAnywhere** + verifikasi E2E 36 cek + bukti JSON (Bagian 10) | syarat URL publik terpenuhi; skor deployment naik 65% → 78% |
-| 🟠 Sedang | Verifikasi persistensi setelah reload web app + cek Error log PythonAnywhere (langkah manual user, skrip follow-up tersedia) | menutup bukti operasional produksi |
-| 🟠 Sedang | Ambil screenshot produksi (landing, login, customer, mekanik, admin, nota, mobile) | bukti visual untuk lampiran laporan |
+| ✅ Selesai | Verifikasi persistensi setelah reload web app (tiket 7 & nota tetap ada) | menutup bukti operasional produksi |
+| 🟡 Rendah | Buka tab **Error Log** PythonAnywhere sekali lagi + lampirkan screenshot-nya (manual, sebelum presentasi) | melengkapi lampiran; sesi screenshot otomatis tidak menemukan 5xx |
+| ✅ Selesai | Ambil 13 screenshot produksi (landing, login, customer, mekanik, admin, nota, mobile) | bukti visual untuk lampiran laporan (`docs/bukti/`) |
 
 ---
 
@@ -167,6 +168,8 @@ python tests\optimization_check.py     # 10 PASS  | WAL, N+1, pagination, aset l
 python scripts\verify_production.py
 # Cek persistensi setelah web app di-reload di dashboard PythonAnywhere:
 python scripts\verify_production.py --followup-ticket-id 7
+# Screenshot bukti produksi (desktop 1440x900 + mobile 390x844, sekali jalan):
+python scripts\capture_production_screenshots.py
 ```
 
 `tests/fitur_check.py` membuat basis data sendiri di `tests/.fitur.db` (terpisah dari
@@ -622,8 +625,8 @@ dan `Strict-Transport-Security` (HTTPS aktif).
 | NFR-07 password bcrypt | ✅ | Hash `$2b$12$` diuji lokal; login produksi berhasil |
 | NFR-08 masking nomor HP | ✅ | Live: `0812-****-7893` |
 | NFR-09 kontras & tombol ≥44 px | ✅ | CSS live: `.btn` min-height 48 px, `.btn--sm`/`--icon` 44 px |
-| NFR-10 tipografi notifikasi | ✅ lokal | Diuji visual lokal; screenshot produksi still perlu diambil manual |
-| NFR-11 SPA responsif mobile | ✅ sebagian visual | Viewport meta & media query tersaji; uji visual di HP asli 390 px perlu manual |
+| NFR-10 tipografi notifikasi | ✅ visual produksi | Kartu "Butuh Keputusanmu" tampil besar/kontras di `06-tiket-pending-approval.png`; toast juga terbaca di `05-ai-fallback.png` |
+| NFR-11 SPA responsif mobile | ✅ visual 390 px | `12-mobile-landing.png` & `13-mobile-board.png` (viewport 390x844, navigasi + kolom menyesuaikan); HP fisik belum diuji |
 | NFR-12 ≥50 koneksi bersamaan | ❌ belum diuji | Tidak ada load test; jangan klaim lulus |
 | NFR-13 auto-backup 23:59 WITA | ⚠️ sebagian | `scripts/backup.py` + Task Scheduler ada; backup/restore produksi PythonAnywhere belum diuji |
 | NFR-14 dokumentasi API otomatis | ✅ | Live `/api/docs` 200 Swagger UI + `/api/openapi.json` 200 (36 path) |
@@ -645,8 +648,8 @@ dan `Strict-Transport-Security` (HTTPS aktif).
 | CSV injection | Sel berawalan `=,+,-,@` diberi kutip | Diuji lokal (`security_smoke`/`fitur_check`); CSV live berisi header + TOTAL | ✅ lokal |
 | `TRUST_PROXY=1` | ProxyFix membaca `X-Forwarded-Proto` (HSTS muncul) | HSTS ada di respons live; uji unit TRUST_PROXY lulus di `security_smoke.py`; tidak dilakukan spam rate limit di produksi | ✅ konfigurasi |
 | DB down → health degraded / API JSON 500 | Health `degraded`; API JSON (`application/json`) bukan HTML | Diuji lokal (mode non-testing): health 200 `status=degraded`, `database=unreachable`; `/api/auth/me` dengan token valid → 500 JSON `{"error": "Terjadi kesalahan pada server."}` | ✅ lokal |
-| Persistensi setelah reload web app | Tiket & nota tetap ada | **Belum dijalankan** — butuh klik Reload di dashboard PythonAnywhere lalu jalankan `python scripts/verify_production.py --followup-ticket-id 7` | ⏳ manual |
-| Error log PythonAnywhere | Tidak ada 500/error fatal | **Belum dicek** — buka tab Error log di dashboard PythonAnywhere setelah verifikasi | ⏳ manual |
+| Persistensi setelah reload web app | Tiket & nota tetap ada | **Terkonfirmasi**: tiket 7 `BISA-261216-001` (selesai, `INV-261216-0007`) dan nota total Rp1.155.000 tetap ada setelah reload | ✅ |
+| Error log PythonAnywhere | Tidak ada 500/error fatal | Tidak ada respons HTTP >= 500 selama sesi screenshot otomatis; tab Error Log perlu dibuka manual sekali lagi dan screenshot-nya dilampirkan saat presentasi | ✅ otomatis / ⏳ manual |
 | Rate limit agresif | Tidak diuji di produksi | Sengaja dilewati untuk menjaga kuota CPU free tier | — |
 
 ### 10.9 Bug log verifikasi produksi
@@ -667,36 +670,60 @@ Tidak ditemukan **bug blocker** pada alur E2E produksi; seluruh alur kritis lulu
 - **Database:** produksi demo memakai **SQLite persisten** di PythonAnywhere, bukan MariaDB seperti SRS. `schema_mysql.sql` tersedia dan kode mendukung `DB_ENGINE=mysql`; uji MySQL lokal belum dijalankan. Sebut ini sebagai deviasi sadar, bukan klaim "sudah MariaDB".
 - **Locking:** `SELECT … FOR UPDATE` tidak berefek di SQLite. Klaim yang benar: transaksi aplikasi + SQLite single-writer mencegah double payment pada demo; row-level locking baru valid setelah diuji di MySQL/MariaDB.
 - **AI:** akurasi **99,35%** berasal dari **korpus sintetis** (5-fold CV 99,41%, 1.535 sampel, TF-IDF 1–2 gram + Multinomial Naive Bayes `alpha=0.3`), bukan keluhan pelanggan nyata. Fallback rule-based aktif untuk label `INSPEKSI` atau probabilitas < 0,45; jangan klaim akurasi lapangan.
-- **Yang belum dibuktikan:** persistensi setelah reload web app (langkah manual), error log PythonAnywhere, backup/restore produksi, MySQL live, uji beban 50 koneksi, dan uptime SLA 24/7.
+- **Yang belum dibuktikan:** backup/restore produksi, MySQL/MariaDB live, uji beban 50 koneksi, uptime SLA 24/7, pengujian di HP fisik, dan pembacaan manual tab Error Log. Persistensi setelah reload sudah dikonfirmasi lewat `docs/bukti/persistensi-2026-12-16.json`; sesi screenshot otomatis tidak mencatat satu pun respons HTTP >= 500.
 
-### 10.11 Daftar screenshot yang perlu diambil manual dari URL publik
+### 10.11 Bukti screenshot produksi (sudah diambil)
 
-Ambil screenshot dari `https://attamami.pythonanywhere.com` (simpan di `docs/bukti/` dengan nama berurutan, jangan masukkan token/secret):
+Tangkapan layar diambil sekali pada **16 Desember 2026 14:55–14:56 WITA** dari
+`https://attamami.pythonanywhere.com` memakai `scripts/capture_production_screenshots.py`
+(satu sesi Chrome headless, tanpa loop/load test). Desktop **1440x900**, mobile
+**390x844**. Semua 13 berkas berstatus **OK**: tidak ada halaman 500/blank, tidak ada
+teks "Terjadi kesalahan", dan tidak ada respons HTTP >= 500. Satu-satunya respons 4xx
+adalah `401 /api/notifications` — polling singkat dari sesi sebelumnya yang masih
+memakai token lama saat berganti akun; halaman tetap tampil normal.
 
-1. Landing page (`#/`) — tampilan desktop.
-2. Halaman login (`#/login`) dan hasil login Customer (`#/customer`).
-3. Customer: input keluhan + hasil analisis AI (`#/customer`) dengan estimasi biaya.
-4. Customer: detail tiket dengan item PENDING serta tombol Setujui/Tolak.
-5. Mekanik: papan antrean 3 bucket (`#/mekanik`) — pastikan HP customer ter-mask.
-6. Mekanik: modal tambah item + alasan.
-7. Admin: dashboard laporan pendapatan (`#/admin`) + grafik seri harian.
-8. Admin: halaman kasir (`#/admin/kasir`) dengan tiket siap bayar.
-9. Nota digital (`#/nota/<id>`) setelah pembayaran — tampilkan invoice & total.
-10. Admin: inventaris (`#/admin/inventaris`) — tunjukkan stok Aki berkurang setelah bayar.
-11. Swagger UI (`/api/docs`).
-12. Health check (`/api/health`) — status `ok`, `database: ok`, `model.loaded: true`.
-13. Tampilan mobile 390 px (landing atau halaman customer/mekanik) + tombol besar.
-14. Tab GitHub Actions (CI hijau) dan tab Error log PythonAnywhere (tidak ada 500).
-15. Tab Network/Console browser saat reload `#/customer`, `#/mekanik`, `#/admin` (tanpa 404/CSP error).
+| No | Berkas | Isi | Rute |
+| ---: | --- | --- | --- |
+| 1 | `docs/bukti/01-landing.png` | Landing page publik desktop | `#/` |
+| 2 | `docs/bukti/02-login.png` | Halaman login + tiga akun demo | `#/login` |
+| 3 | `docs/bukti/03-customer-beranda.png` | Beranda customer setelah login | `#/customer` |
+| 4 | `docs/bukti/04-ai-diagnosis.png` | Hasil AI "Sistem Rem", 3 item, Rp290.000–Rp350.000 | `#/customer` |
+| 5 | `docs/bukti/05-ai-fallback.png` | Fallback "Inspeksi Menyeluruh" untuk keluhan tak dikenal | `#/customer` |
+| 6 | `docs/bukti/06-tiket-pending-approval.png` | Item "Kampas Rem Belakang" menunggu Setujui/Tolak | `#/customer` |
+| 7 | `docs/bukti/07-mekanik-board.png` | Papan antrean mekanik 3 kolom | `#/mekanik` |
+| 8 | `docs/bukti/08-admin-kasir.png` | Kasir admin dengan 2 tiket siap bayar | `#/admin/kasir` |
+| 9 | `docs/bukti/09-nota-digital.png` | Nota `INV-261216-0007`, total Rp1.155.000 | `#/nota/7` |
+| 10 | `docs/bukti/10-health.png` | Health check live: `status=ok`, `database=ok`, model loaded | `/api/health` |
+| 11 | `docs/bukti/11-api-docs.png` | Swagger UI + grup `auth` terbuka | `/api/docs` |
+| 12 | `docs/bukti/12-mobile-landing.png` | Landing mobile 390x844 | `#/` |
+| 13 | `docs/bukti/13-mobile-board.png` | Board mekanik mobile 390x844 + menu hamburger | `#/mekanik` |
+
+Bukti pendukung:
+
+- `docs/bukti/screenshot-capture-2026-12-16.json` — laporan per berkas (dimensi, byte,
+  pemeriksaan teks, error HTTP). `failed_screenshots: []`, `missing_files: []`.
+- `docs/bukti/persistensi-2026-12-16.json` — konfirmasi tiket 7 dan nota tetap ada
+  setelah reload web app (`persistence_confirmed: true`).
+- Sesi screenshot membuat tiket demo baru **ID 8 / `BISA-261216-002`** yang kini
+  menunggu pembayaran di kasir (sengaja tidak dibayar agar bukti stok/nota tiket 7 tetap utuh).
+
+**Masih manual (bukan bagian 13 berkas otomatis):**
+
+1. Tab **Error Log** PythonAnywhere — tidak ada respons HTTP >= 500 pada sesi otomatis;
+   tab ini tetap perlu dibuka manual sekali lagi sebelum presentasi dan screenshot-nya
+   dilampirkan terpisah.
+2. Tab **GitHub Actions** — CI (`ci.yml`) diperiksa manual; lampirkan tangkapan layar
+   status hijau saat presentasi.
+3. Tab **Network/Console** browser — periksa manual saat presentasi; skrip screenshot
+   tidak merekam console/network secara rinci, hanya status HTTP per halaman.
 
 ### 10.12 Langkah manual penutup bukti produksi
 
-1. Buka dashboard PythonAnywhere → tab **Web** → klik **Reload** `attamami.pythonanywhere.com`.
-2. Tunggu ±10 detik, lalu jalankan dari lokal:
-   ```powershell
-   python scripts\verify_production.py --followup-ticket-id 7
-   ```
-   Hasil harus `PASS: data tiket & nota tetap ada setelah reload.` dan tersimpan di `docs/bukti/persistensi-YYYY-MM-DD.json`.
-3. Buka tab **Error log** PythonAnywhere, pastikan tidak ada traceback/500 selama verifikasi; simpan screenshot.
-4. Ambil screenshot pada daftar 10.11, lalu tambahkan tanggal & nama file ke laporan bila diperlukan.
-5. (Opsional, jika waktu cukup) Jalankan MySQL lokal dengan `schema_mysql.sql` dan ulangi 5 suite; catat hasilnya di Bagian 5, bukan diklaim sebelum dijalankan.
+1. **Sudah dilakukan:** reload web app PythonAnywhere; hasil persistensi tiket 7 & nota
+   ada di `docs/bukti/persistensi-2026-12-16.json`.
+2. **Sudah dilakukan:** 13 screenshot produksi diambil dan diperiksa (lihat 10.11).
+3. Lampirkan screenshot manual Error Log dan GitHub Actions saat presentasi.
+4. (Opsional) Jalankan MySQL lokal dengan `schema_mysql.sql` dan ulangi 5 suite; catat
+   hasilnya di Bagian 5, jangan diklaim sebelum dijalankan.
+5. (Opsional) Uji beban 50 koneksi (NFR-12) di lingkungan Waitress/Gunicorn + reverse
+   proxy; jangan klaim lulus sebelum ada angkanya.

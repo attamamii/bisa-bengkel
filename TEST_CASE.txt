@@ -138,6 +138,8 @@ Bukti eksekusi 30 kasus di atas ada di:
  Tanggal uji   : 2026-12-16 (WITA)
  Metode        : 1 alur E2E bersih via scripts/verify_production.py
  Bukti JSON    : docs/bukti/produksi-2026-12-16.json
+ Bukti visual  : docs/bukti/01-... s.d. 13-... (13 screenshot, semua OK)
+ Laporan capture: docs/bukti/screenshot-capture-2026-12-16.json
  Akun demo     : admin@bisa.id | andi@bisa.id | budi@bisa.id
                  (kata sandi demo tidak ditulis ulang di dokumen ini)
 
@@ -284,8 +286,8 @@ Bukti eksekusi 30 kasus di atas ada di:
  NFR-07 password bcrypt         : PASS (hash $2b$12$ lokal; login produksi 200)
  NFR-08 masking nomor HP        : PASS live (0812-****-7893)
  NFR-09 kontras & tombol >=44px : PASS (CSS live: .btn 48 px; .btn--sm/--icon 44 px)
- NFR-10 tipografi notifikasi    : PASS lokal; screenshot produksi perlu manual
- NFR-11 SPA responsif mobile    : SEBAGIAN (viewport/CSS tersaji; uji visual HP asli manual)
+ NFR-10 tipografi notifikasi    : PASS visual produksi (kartu approval besar/kontras tinggi; badge notifikasi tampak di screenshot 06/13)
+ NFR-11 SPA responsif mobile    : PASS visual 390x844 (12-mobile-landing.png, 13-mobile-board.png); HP fisik belum diuji
  NFR-12 >=50 koneksi bersamaan  : BELUM DIUJI (jangan diklaim lulus)
  NFR-13 auto-backup 23:59 WITA  : SEBAGIAN (skrip ada; backup/restore produksi belum diuji)
  NFR-14 dokumentasi API otomatis: PASS (/api/docs 200 Swagger UI; 36 path OpenAPI)
@@ -310,11 +312,15 @@ Bukti eksekusi 30 kasus di atas ada di:
  - DB down (uji lokal mode non-testing): /api/health -> 200 status degraded,
    database unreachable; /api/auth/me dengan token valid -> 500 JSON
    {"error": "Terjadi kesalahan pada server."} (bukan halaman HTML).
- - Persistensi setelah reload web app: BELUM dijalankan (butuh klik Reload
-   di dashboard PythonAnywhere). Langkah:
-     python scripts\verify_production.py --followup-ticket-id 7
-   Hasil diharapkan: PASS data tiket & nota tetap ada setelah reload.
- - Error log PythonAnywhere: BELUM dicek manual oleh user.
+ - Persistensi setelah reload web app: PASS. Tiket 7 (BISA-261216-001,
+   selesai, INV-261216-0007) dan nota total Rp1.155.000 tetap ada setelah
+   reload; bukti docs/bukti/persistensi-2026-12-16.json
+   (persistence_confirmed: true).
+ - Error log PythonAnywhere: tidak ada respons HTTP >= 500 selama sesi
+   screenshot otomatis. Tab Error Log tetap perlu dibuka manual sekali lagi
+   sebelum presentasi; screenshot-nya dilampirkan terpisah.
+   Satu-satunya respons 4xx adalah 401 /api/notifications - polling singkat
+   dari sesi sebelumnya yang masih memakai token lama saat berganti akun.
 
 ----------------------------------------------------------------
  7. BUG LOG VERIFIKASI PRODUKSI
@@ -343,27 +349,41 @@ Bukti eksekusi 30 kasus di atas ada di:
    bukan keluhan pelanggan nyata. Fallback rule-based aktif untuk label
    INSPEKSI atau probabilitas < 0,45. Jangan klaim akurasi lapangan.
  - Jangan mengklaim lulus untuk: uji beban 50 koneksi, uptime SLA 24/7,
-   backup/restore produksi, persistensi setelah reload (sebelum dijalankan),
-   dan error log PythonAnywhere (sebelum dicek).
+   backup/restore produksi, pengujian di HP fisik, dan pembacaan manual
+   tab Error Log. Persistensi setelah reload sudah dikonfirmasi (lihat
+   bagian 6); sesi screenshot tidak mencatat respons HTTP >= 500.
 
 ----------------------------------------------------------------
- 9. SCREENSHOT YANG PERLU DIAMBIL MANUAL DARI URL PUBLIK
+ 9. SCREENSHOT BUKTI PRODUKSI (SUDAH DIAMBIL)
 ----------------------------------------------------------------
- 1. Landing page (#/) desktop.
- 2. Login (#/login) dan beranda Customer (#/customer).
- 3. Customer: input keluhan + hasil analisis AI.
- 4. Customer: detail tiket dengan item PENDING + tombol Setujui/Tolak.
- 5. Mekanik: board 3 bucket (#/mekanik), HP customer ter-mask.
- 6. Mekanik: modal tambah item + alasan.
- 7. Admin: dashboard laporan (#/admin) + grafik.
- 8. Admin: kasir (#/admin/kasir) dengan tiket siap bayar.
- 9. Nota digital (#/nota/<id>) dengan invoice & total.
- 10. Admin: inventaris (#/admin/inventaris) menunjukkan stok berkurang.
- 11. Swagger UI (/api/docs).
- 12. Health check (/api/health) status ok.
- 13. Tampilan mobile 390 px + tombol besar.
- 14. GitHub Actions hijau + Error log PythonAnywhere bersih.
- 15. Console/Network saat refresh #/customer, #/mekanik, #/admin.
+ Diambil sekali pada 2026-12-16 14:55-14:56 WITA memakai
+ scripts/capture_production_screenshots.py (satu sesi Chrome headless).
+ Desktop 1440x900, mobile 390x844. 13/13 OK, tanpa halaman 500/blank.
+ Bukti per berkas: docs/bukti/screenshot-capture-2026-12-16.json.
+
+  01-landing.png                Landing publik desktop
+  02-login.png                  Login + 3 akun demo
+  03-customer-beranda.png       Beranda customer
+  04-ai-diagnosis.png           AI "Sistem Rem", 3 item, Rp290-350 ribu
+  05-ai-fallback.png            Fallback "Inspeksi Menyeluruh"
+  06-tiket-pending-approval.png Item "Kampas Rem Belakang" + Setuju/Tolak
+  07-mekanik-board.png          Board mekanik 3 kolom
+  08-admin-kasir.png            Kasir dengan 2 tiket siap bayar
+  09-nota-digital.png           Nota INV-261216-0007, total Rp1.155.000
+  10-health.png                 /api/health: status ok, database ok
+  11-api-docs.png               Swagger UI + grup auth terbuka
+  12-mobile-landing.png         Landing mobile 390x844
+  13-mobile-board.png           Board mekanik mobile 390x844
+
+ Catatan: sesi screenshot membuat tiket demo ID 8 / BISA-261216-002 yang
+ kini menunggu pembayaran di kasir. Tiket 7 tetap menjadi bukti nota.
+
+ Masih manual (bukan 13 berkas otomatis):
+  - Tab Error Log PythonAnywhere: tidak ada 5xx otomatis, tetapi tab tetap
+    harus dibuka manual sekali lagi + lampirkan screenshot.
+  - Tab GitHub Actions (CI hijau) - lampirkan screenshot manual.
+  - Tab Network/Console rute SPA - periksa manual (skrip tidak merekam
+    console/network rinci).
 
 ================================================================
  PERINTAH VERIFIKASI
@@ -375,4 +395,5 @@ Bukti eksekusi 30 kasus di atas ada di:
  python tests\optimization_check.py
  python scripts\verify_production.py
  python scripts\verify_production.py --followup-ticket-id 7
+ python scripts\capture_production_screenshots.py
 ================================================================

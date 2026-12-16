@@ -3,3 +3,7 @@
 # Alat pengembangan & CI
 ruff>=0.6
 coverage>=7.6
+
+# Screenshot bukti produksi (scripts/capture_production_screenshots.py).
+# Memakai Chrome/Edge yang terpasang; opsional: python -m playwright install chromium
+playwright>=1.44
