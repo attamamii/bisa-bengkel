@@ -125,3 +125,254 @@ ATURAN PENILAIAN
 Bukti eksekusi 30 kasus di atas ada di:
   python tests/testcase_10_fitur.py
 ================================================================
+
+
+================================================================
+ BAGIAN B - BUKTI VERIFIKASI PRODUKSI PUBLIK
+================================================================
+ URL publik    : https://attamami.pythonanywhere.com
+ Health check  : https://attamami.pythonanywhere.com/api/health
+ Swagger UI    : https://attamami.pythonanywhere.com/api/docs
+ Database      : SQLite persisten (bisa.db) di PythonAnywhere
+ Commit        : 3582b99
+ Tanggal uji   : 2026-12-16 (WITA)
+ Metode        : 1 alur E2E bersih via scripts/verify_production.py
+ Bukti JSON    : docs/bukti/produksi-2026-12-16.json
+ Akun demo     : admin@bisa.id | andi@bisa.id | budi@bisa.id
+                 (kata sandi demo tidak ditulis ulang di dokumen ini)
+
+----------------------------------------------------------------
+ RINGKASAN HASIL
+----------------------------------------------------------------
+ 5 suite uji lokal  : 212 PASS / 0 FAIL
+   smoke.py 25 | fitur_check.py 98 | testcase_10_fitur.py 30
+   security_smoke.py 49 | optimization_check.py 10
+ Verifikasi produksi: 36 PASS / 0 FAIL
+ Bug blocker baru   : 0
+
+----------------------------------------------------------------
+ 1. HASIL HEALTH CHECK PUBLIK
+----------------------------------------------------------------
+ HTTP 200
+ status            : ok
+ database          : ok
+ engine            : SQLite (bisa.db)
+ model.loaded      : true
+ model.classifier  : TF-IDF (1-2 gram) + Multinomial Naive Bayes
+ Header keamanan   : CSP, X-Content-Type-Options nosniff,
+                     X-Frame-Options DENY, Referrer-Policy no-referrer,
+                     Permissions-Policy, Cache-Control no-store,
+                     Strict-Transport-Security (HTTPS aktif).
+
+----------------------------------------------------------------
+ 2. HASIL LOGIN 3 PERAN
+----------------------------------------------------------------
+ Admin    (admin@bisa.id) -> 200, token diterima, role admin
+ Mekanik  (andi@bisa.id)  -> 200, token diterima, role mekanik
+ Customer (budi@bisa.id)  -> 200, token diterima, role customer
+
+----------------------------------------------------------------
+ 3. E2E PER PERAN DI PRODUKSI
+----------------------------------------------------------------
+ Peran    | Skenario | Hasil Diharapkan | Hasil Aktual | Status
+ ---------+----------+------------------+--------------+-------
+ Customer | Analisis keluhan "rem bunyi berdecit saat ngerem"
+          | 200 + diagnosis + item + estimasi
+          | 200, "Sistem Rem", 3 item, Rp290.000-Rp350.000, method=ml
+          | PASS
+ Customer | Analisis keluhan tidak dikenal "mobil saya rusak"
+          | 200 + fallback true (bukan 500)
+          | 200, fallback=true
+          | PASS
+ Customer | Buat tiket dengan unit_price palsu = 1
+          | 201, kode BISA-YYMMDD-NNN, status menunggu, total katalog
+          | 201, BISA-261216-001, status menunggu, total Rp305.000
+          | PASS
+ Customer | Lihat item PENDING
+          | 2 item pending, total belum berubah
+          | 2 pending, total tetap Rp305.000
+          | PASS
+ Customer | Setujui 1 item (Aki 12V 60Ah), tolak 1 item (Ban 185/65 R15)
+          | Total hanya menghitung item approved
+          | Total Rp1.155.000; item rejected tidak dihitung
+          | PASS
+ Customer | Respons ulang item yang sudah diputuskan
+          | 409 | 409 | PASS
+ Mekanik  | Board & klaim tiket
+          | 3 bucket, status dikerjakan
+          | 200 3 bucket; klaim 200 status dikerjakan
+          | PASS
+ Mekanik  | Ajukan 2 item tambahan + alasan
+          | 201, item PENDING
+          | 201, pending_count 1 lalu 2
+          | PASS
+ Mekanik  | Selesaikan saat item masih PENDING
+          | 409 | 409 | PASS
+ Mekanik  | Lihat HP customer
+          | Ter-mask | 0812-****-7893 | PASS
+ Mekanik  | Selesaikan setelah semua diputuskan
+          | status selesai_pengerjaan
+          | 200, selesai_pengerjaan
+          | PASS
+ Mekanik  | Buka nota customer
+          | 403 | 403 | PASS
+ Admin    | Bayar tiket (tunai)
+          | 200, status selesai, nomor nota
+          | 200, INV-261216-0007, total Rp1.155.000
+          | PASS
+ Admin    | Bayar ulang tiket yang sama
+          | 409, stok tidak terpotong lagi
+          | 409; stok Aki tetap 5
+          | PASS
+ Admin    | Ekspor CSV laporan
+          | 200 text/csv, header + TOTAL + invoice
+          | 200 text/csv, header "Nomor Nota", baris TOTAL, invoice ada
+          | PASS
+ Lintas   | Customer akses /api/admin/parts
+          | 403 | 403 | PASS
+ Lintas   | Tanpa token / token palsu ke /api/auth/me
+          | 401 | 401 / 401 | PASS
+ Lintas   | Logout lalu pakai token lama
+          | 200 logout, lalu 401
+          | 200 logout, lalu 401
+          | PASS
+
+ Bukti stok : Aki 12V 60Ah (ELK-01) 6 -> 5 (tepat 1x), Ban 185/65 R15
+              (BAN-01) yang ditolak tetap 12.
+ Bukti audit: 8 ticket_events -> created, claimed, item_requested,
+              item_requested, item_approved, item_rejected, finished, paid.
+ Bukti nota : nomor invoice INV-261216-0007, item rejected tidak tampil.
+
+----------------------------------------------------------------
+ 4. PEMETAAN 17 RF (lokal + produksi)
+----------------------------------------------------------------
+ RF    | Fitur                   | Bukti lokal      | Bukti produksi                         | Status
+ ------+-------------------------+------------------+----------------------------------------+---------
+ RF-01 | Registrasi pengguna     | 6 PASS           | tidak dijalankan di produksi           | PASS lokal
+ RF-02 | Login & peran           | 8 PASS           | login 3 peran 200; guard 403/401       | PASS
+ RF-03 | Logout                  | 3 PASS           | logout 200; token lama 401             | PASS
+ RF-04 | Analisis keluhan        | 7 PASS           | jelas method=ml; aneh fallback=true    | PASS
+ RF-05 | Estimasi biaya          | 3 PASS           | Rp290.000-350.000 vs total katalog 305.000 | PASS
+ RF-06 | Buat tiket              | 6 PASS           | 201 BISA-261216-001; harga katalog     | PASS
+ RF-07 | Antrean mekanik         | 6 PASS           | board 3 bucket; klaim 200; HP masking  | PASS
+ RF-08 | Tambahan item           | 6 PASS           | 2 item PENDING; finish saat pending 409 | PASS
+ RF-09 | Notifikasi approval     | 5 PASS (polling) | tidak diuji khusus di produksi         | PASS lokal
+ RF-10 | Respon setuju/tolak     | 7 PASS           | approve menambah total; reject tidak; ulang 409 | PASS
+ RF-11 | Kelola sparepart        | 7 PASS           | admin hanya baca katalog; CRUD lokal   | PASS lokal
+ RF-12 | Kelola akun mekanik     | 6 PASS           | tidak dijalankan di produksi           | PASS lokal
+ RF-13 | Kasir / transaksi       | 7 PASS           | bayar 200 + nota; bayar ulang 409      | PASS
+ RF-14 | Stok otomatis           | 2 PASS app-level | ELK-01 6->5 sekali; BAN-01 tetap 12    | PASS*
+ RF-15 | Nota digital            | 5 PASS           | nota 200 invoice+total tanpa rejected; mekanik 403 | PASS
+ RF-16 | Riwayat servis          | 4 PASS           | detail tiket & nota customer 200       | PASS lokal
+ RF-17 | Laporan + CSV           | 6 PASS           | CSV 200 header+TOTAL+invoice           | PASS
+ UMUM  | Health/SPA/docs/404     | 4 PASS           | health ok; SPA 200; docs 200; CSS 48/44 px | PASS
+
+ * RF-14 di produksi memakai SQLite: SELECT ... FOR UPDATE adalah NO-OP.
+   Jangan klaim row-level locking di PythonAnywhere. Keamanan demo berasal
+   dari transaksi aplikasi + SQLite single-writer + cek status tiket.
+   Row lock baru valid setelah diuji di MySQL/MariaDB.
+
+----------------------------------------------------------------
+ 5. PEMETAAN 15 NFR
+----------------------------------------------------------------
+ NFR-01 estimasi < 4 detik      : PASS lokal (40-120 ms); latensi live belum diukur formal
+ NFR-02 cari sparepart < 2 detik: PASS lokal; endpoint produksi 200, latensi belum diukur formal
+ NFR-03 fallback AI             : PASS (produksi: fallback=true)
+ NFR-04 uptime 24/7             : SEBAGIAN (free tier tidak punya SLA)
+ NFR-05 row-level locking       : SEBAGIAN (FOR UPDATE no-op di SQLite; belum uji MySQL)
+ NFR-06 validasi JWT backend    : PASS (401/403/revoked terverifikasi live)
+ NFR-07 password bcrypt         : PASS (hash $2b$12$ lokal; login produksi 200)
+ NFR-08 masking nomor HP        : PASS live (0812-****-7893)
+ NFR-09 kontras & tombol >=44px : PASS (CSS live: .btn 48 px; .btn--sm/--icon 44 px)
+ NFR-10 tipografi notifikasi    : PASS lokal; screenshot produksi perlu manual
+ NFR-11 SPA responsif mobile    : SEBAGIAN (viewport/CSS tersaji; uji visual HP asli manual)
+ NFR-12 >=50 koneksi bersamaan  : BELUM DIUJI (jangan diklaim lulus)
+ NFR-13 auto-backup 23:59 WITA  : SEBAGIAN (skrip ada; backup/restore produksi belum diuji)
+ NFR-14 dokumentasi API otomatis: PASS (/api/docs 200 Swagger UI; 36 path OpenAPI)
+ NFR-15 pertukaran data JSON    : PASS (JSON, total rupiah bulat 305000/1155000)
+
+----------------------------------------------------------------
+ 6. DEPLOYMENT & KEAMANAN
+----------------------------------------------------------------
+ - Health check publik 200: status ok, database ok, model.loaded true,
+   engine SQLite (bisa.db).
+ - Header keamanan live: CSP, nosniff, X-Frame-Options DENY,
+   Referrer-Policy no-referrer, Permissions-Policy, Cache-Control no-store,
+   Strict-Transport-Security.
+ - Role guard live: customer -> endpoint admin 403; tanpa token 401;
+   token palsu 401; logout lalu token lama 401 (revoked_tokens).
+ - Integritas harga live: kirim unit_price=1 dan name palsu -> total tetap
+   Rp305.000 dari katalog.
+ - Double payment live: pembayaran kedua 409; stok tetap (tidak potong 2x).
+ - TRUST_PROXY=1: konfigurasi & uji unit ProxyFix lulus di security_smoke.py;
+   HSTS tampil di respons live. Tidak ada spam request/rate limit di produksi
+   agar kuota CPU free tier aman.
+ - DB down (uji lokal mode non-testing): /api/health -> 200 status degraded,
+   database unreachable; /api/auth/me dengan token valid -> 500 JSON
+   {"error": "Terjadi kesalahan pada server."} (bukan halaman HTML).
+ - Persistensi setelah reload web app: BELUM dijalankan (butuh klik Reload
+   di dashboard PythonAnywhere). Langkah:
+     python scripts\verify_production.py --followup-ticket-id 7
+   Hasil diharapkan: PASS data tiket & nota tetap ada setelah reload.
+ - Error log PythonAnywhere: BELUM dicek manual oleh user.
+
+----------------------------------------------------------------
+ 7. BUG LOG VERIFIKASI PRODUKSI
+----------------------------------------------------------------
+ ID           | Severity        | Ringkasan | Root cause | Fix | Status
+ -------------+-----------------+-----------+------------+-----+--------
+ PROD-BUG-01  | Info (skrip)    | Assertion docs mencari kata "Swagger"; halaman memakai id="swagger-ui" + bundle lokal | Teks assertion skrip baru | Perbaiki assertion, verifikasi 1 GET /api/docs -> 200 & penanda ada | DITUTUP
+ PROD-BUG-02  | Info (bukti)    | Potongan body login di bukti JSON sempat memuat token JWT demo | Skrip mencetak potongan body | Sanitasi skrip & bukti JSON; hanya token_received | DITUTUP
+ PROD-RISK-01 | Known limitation| FOR UPDATE no-op di SQLite | Deviasi DB dari SRS | Tidak diubah; dicatat jujur; uji bayar ganda live 409 | TERDOKUMENTASI
+ PROD-RISK-02 | Medium          | MySQL/MariaDB belum diuji end-to-end | Lingkungan belum tersedia | Jalankan schema_mysql.sql + 5 suite bila waktu ada | BELUM DIUJI
+ PROD-RISK-03 | Medium          | Uji beban 50 koneksi (NFR-12) belum ada | Di luar waktu/kuota | Catat jujur, jangan klaim lulus | BELUM DIUJI
+ PROD-RISK-04 | Low             | Rate limiter in-memory; JWT di localStorage | Keputusan desain | Catat limitasi/upgrade path | TERDOKUMENTASI
+
+ Tidak ada bug blocker aplikasi baru pada verifikasi produksi.
+
+----------------------------------------------------------------
+ 8. CATATAN JUJUR (WAJIB SAAT PRESENTASI)
+----------------------------------------------------------------
+ - Database produksi adalah SQLite persisten di PythonAnywhere, bukan
+   MariaDB/MySQL seperti SRS. schema_mysql.sql tersedia; uji MySQL lokal
+   belum dijalankan. Sebut sebagai deviasi sadar.
+ - SELECT ... FOR UPDATE tidak berlaku di SQLite; klaim row-level locking
+   hanya valid untuk MySQL/MariaDB.
+ - Akurasi AI 99,35% berasal dari korpus SINTETIS (5-fold CV 99,41%,
+   1.535 sampel, TF-IDF 1-2 gram + Multinomial Naive Bayes alpha=0.3),
+   bukan keluhan pelanggan nyata. Fallback rule-based aktif untuk label
+   INSPEKSI atau probabilitas < 0,45. Jangan klaim akurasi lapangan.
+ - Jangan mengklaim lulus untuk: uji beban 50 koneksi, uptime SLA 24/7,
+   backup/restore produksi, persistensi setelah reload (sebelum dijalankan),
+   dan error log PythonAnywhere (sebelum dicek).
+
+----------------------------------------------------------------
+ 9. SCREENSHOT YANG PERLU DIAMBIL MANUAL DARI URL PUBLIK
+----------------------------------------------------------------
+ 1. Landing page (#/) desktop.
+ 2. Login (#/login) dan beranda Customer (#/customer).
+ 3. Customer: input keluhan + hasil analisis AI.
+ 4. Customer: detail tiket dengan item PENDING + tombol Setujui/Tolak.
+ 5. Mekanik: board 3 bucket (#/mekanik), HP customer ter-mask.
+ 6. Mekanik: modal tambah item + alasan.
+ 7. Admin: dashboard laporan (#/admin) + grafik.
+ 8. Admin: kasir (#/admin/kasir) dengan tiket siap bayar.
+ 9. Nota digital (#/nota/<id>) dengan invoice & total.
+ 10. Admin: inventaris (#/admin/inventaris) menunjukkan stok berkurang.
+ 11. Swagger UI (/api/docs).
+ 12. Health check (/api/health) status ok.
+ 13. Tampilan mobile 390 px + tombol besar.
+ 14. GitHub Actions hijau + Error log PythonAnywhere bersih.
+ 15. Console/Network saat refresh #/customer, #/mekanik, #/admin.
+
+================================================================
+ PERINTAH VERIFIKASI
+================================================================
+ python tests\smoke.py
+ python tests\fitur_check.py
+ python tests\testcase_10_fitur.py
+ python tests\security_smoke.py
+ python tests\optimization_check.py
+ python scripts\verify_production.py
+ python scripts\verify_production.py --followup-ticket-id 7
+================================================================

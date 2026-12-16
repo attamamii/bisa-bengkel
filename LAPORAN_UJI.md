@@ -3,6 +3,12 @@
 > Dokumen ini adalah hasil audit internal proyek sendiri, sekaligus dipakai sebagai
 > format kerja saat menguji proyek teman (10 test case per fitur: **blocker / happy / bad**).
 > Seluruh angka di sini bisa direproduksi — perintah ujinya ada di Bagian 6.
+>
+> **Status terbaru (16 Desember 2026):** aplikasi sudah **live di publik** di
+> `https://attamami.pythonanywhere.com` dengan SQLite persisten (`bisa.db`).
+> Verifikasi produksi 1 alur E2E bersih: **36/36 cek PASS**; 5 suite lokal:
+> **212/212 PASS**. Bukti lengkap ada di Bagian 10 dan
+> `docs/bukti/produksi-2026-12-16.json`.
 
 ---
 
@@ -10,14 +16,16 @@
 
 | Pertanyaan | Jawaban |
 | --- | --- |
-| Kesiapan proyek menuju selesai | **92%** |
-| Fitur fungsional (RF-01..RF-17) | 17/17 terimplementasi, 17/17 lulus uji |
+| Kesiapan proyek menuju selesai | **93%** (naik dari 92% setelah deploy publik aktif) |
+| Fitur fungsional (RF-01..RF-17) | 17/17 terimplementasi, 17/17 lulus uji lokal; alur kritis lulus di produksi |
 | Non-fungsional (NFR-01..NFR-15) | 13 ✅ penuh · 2 ⚠️ sebagian (NFR-04, NFR-12) |
-| Cek otomatis yang dieksekusi | **98 cek** — 98 PASS / 0 FAIL |
-| Bug ditemukan saat audit | **5** (1 kritis, 2 sedang, 2 minor) — semuanya sudah diperbaiki |
-| Sisa pekerjaan menuju 100% | 8% (rincian di Bagian 5) |
+| Cek otomatis yang dieksekusi | **212 cek lokal** (5 suite) + **36 cek produksi** — semua PASS |
+| Bug ditemukan saat audit | **5** temuan audit awal (semua diperbaiki) + **0 bug blocker baru** saat verifikasi produksi |
+| URL publik | `https://attamami.pythonanywhere.com` (health: `/api/health`) |
+| Database produksi | SQLite persisten `bisa.db` di PythonAnywhere (deviasi sadar dari MariaDB SRS) |
+| Sisa pekerjaan menuju 100% | 7% (MySQL, uji beban 50 koneksi, ±78 kasus manual, bukti reload & backup produksi) |
 
-**Angka 92% itu bukan tebakan.** Rinciannya di Bagian 2. Yang menahan dari 100% bukan
+**Angka 93% itu bukan tebakan.** Rinciannya di Bagian 2. Yang menahan dari 100% bukan
 fitur yang belum jadi, tapi hal-hal "kelas produksi": belum pernah dijalankan di
 MySQL sungguhan, belum ada uji beban 50 koneksi, dan sebagian besar test case baru
 menyentuh lapisan API (belum semua lapisan UI/visual).
@@ -45,7 +53,7 @@ Cakupan kode: **27 file Python (4.427 baris)** + **9 file JS (3.363 baris)** + `
 
 ---
 
-## 2. Rincian skor 92%
+## 2. Rincian skor 93%
 
 | Aspek | Bobot | Skor | Kontribusi | Alasan skor |
 | --- | --- | ---: | ---: | --- |
@@ -54,8 +62,8 @@ Cakupan kode: **27 file Python (4.427 baris)** + **9 file JS (3.363 baris)** + `
 | Frontend & UX | 15% | 93% | 14,0 | 6 halaman SPA lengkap, responsif 390 px, kontras & tombol ≥44 px. −7% karena regresi visual belum menyeluruh (baru 2 halaman diverifikasi di browser) |
 | Keamanan & kualitas kode | 10% | 92% | 9,2 | JWT + bcrypt 12 rounds + rate limit + CSP + revokasi token. −8% karena rate limiter masih in-memory per worker (tidak akurat bila multi-worker) |
 | Pengujian & dokumentasi | 10% | 95% | 9,5 | README lengkap, Swagger `/api/docs`, 5 skrip uji, `schema_mysql.sql`. −5% karena belum ada CI otomatis |
-| Deployment & operasional | 5% | 65% | 3,3 | Skrip backup + Task Scheduler siap, `TRUST_PROXY` sudah ada. −35% karena belum pernah dijalankan end-to-end di MariaDB/MySQL maupun di belakang Waitress+Nginx |
-| **Total** | **100%** | | **92,4 → 92%** | |
+| Deployment & operasional | 5% | 78% | 3,9 | **Live di PythonAnywhere** (`https://attamami.pythonanywhere.com`), health check `ok`, E2E 36/36 lulus, HSTS/CSP aktif. −22% karena produksi memakai SQLite (bukan MariaDB), uji beban 50 koneksi dan uji backup/restore produksi belum dilakukan |
+| **Total** | **100%** | | **92,95 → 93%** | |
 
 Kalau dosen lebih menekankan *demo fungsional* daripada *operasional produksi*, skornya
 wajar dibaca **94–95%**. Angka 92% adalah versi konservatif yang tahan ditanya.
@@ -126,7 +134,7 @@ telepon sudah diterapkan, versi PyMySQL terpasang memang 1.2.3.
 
 ---
 
-## 5. Sisa pekerjaan menuju 100% (8%)
+## 5. Sisa pekerjaan menuju 100% (7%)
 
 | Prioritas | Pekerjaan | Dampak bila selesai |
 | --- | --- | --- |
@@ -137,6 +145,9 @@ telepon sudah diterapkan, versi PyMySQL terpasang memang 1.2.3.
 | ✅ Selesai | **Optimasi performa**: eager loading (N+1), agregasi SQL dashboard, pagination, index, WAL SQLite, self-host aset | query board tetap datar; demo aman tanpa internet |
 | 🟡 Rendah | Rate limiter pindah ke Redis/DB agar akurat saat multi-worker | skor keamanan naik |
 | 🟡 Rendah | Endpoint pembatalan tiket (`STATUS_DIBATALKAN` sudah ada di model, belum diekspos) | bukan requirement SRS, nilai tambah |
+| ✅ Selesai | **Deploy publik PythonAnywhere** + verifikasi E2E 36 cek + bukti JSON (Bagian 10) | syarat URL publik terpenuhi; skor deployment naik 65% → 78% |
+| 🟠 Sedang | Verifikasi persistensi setelah reload web app + cek Error log PythonAnywhere (langkah manual user, skrip follow-up tersedia) | menutup bukti operasional produksi |
+| 🟠 Sedang | Ambil screenshot produksi (landing, login, customer, mekanik, admin, nota, mobile) | bukti visual untuk lampiran laporan |
 
 ---
 
@@ -145,9 +156,17 @@ telepon sudah diterapkan, versi PyMySQL terpasang memang 1.2.3.
 Dari root proyek (`C:\Users\Adam\Desktop\SEMESTER 5\IPPL\Tubes_ippl_bisa`):
 
 ```powershell
-python tests\smoke.py            # alur end-to-end API  -> FAILURES: none
-python tests\fitur_check.py      # 17 RF happy/bad/blocker -> TOTAL 98 cek | PASS 98 | FAIL 0
-python tests\security_smoke.py   # JWT, rate limit, header, harga -> FAILURES: none
+python tests\smoke.py                  # 25 PASS  | alur end-to-end API
+python tests\fitur_check.py            # 98 PASS  | 17 RF happy/bad/blocker
+python tests\testcase_10_fitur.py      # 30 PASS  | 10 fitur x 3 kategori
+python tests\security_smoke.py         # 49 PASS  | JWT, rate limit, header, harga
+python tests\optimization_check.py     # 10 PASS  | WAL, N+1, pagination, aset lokal
+# Total lokal: 212 PASS / 0 FAIL
+
+# Verifikasi produksi (1 alur E2E bersih, hemat kuota CPU free tier)
+python scripts\verify_production.py
+# Cek persistensi setelah web app di-reload di dashboard PythonAnywhere:
+python scripts\verify_production.py --followup-ticket-id 7
 ```
 
 `tests/fitur_check.py` membuat basis data sendiri di `tests/.fitur.db` (terpisah dari
@@ -463,9 +482,221 @@ Template baris kosong:
 
 ## 9. Kesimpulan
 
-Proyek **BISA** sudah berada di **92%** menuju selesai: 17/17 kebutuhan fungsional
-terimplementasi dan lulus 98 cek otomatis, 13/15 kebutuhan non-fungsional terpenuhi
-penuh, dan 5 bug yang ditemukan saat audit sudah diperbaiki serta dikunci dengan uji
-regresi. Delapan persen sisanya bukan fitur yang belum dibuat, melainkan pembuktian
-di lingkungan produksi (MySQL sungguhan, uji beban 50 koneksi) dan penyelesaian
-±78 test case manual pada matriks Bagian 7.
+Proyek **BISA** sudah berada di **93%** menuju selesai dan **sudah ter-deploy publik**
+di `https://attamami.pythonanywhere.com`: 17/17 kebutuhan fungsional terimplementasi
+dan lulus 212 cek otomatis lokal (5 suite), 13/15 kebutuhan non-fungsional terpenuhi
+penuh, 5 bug audit awal sudah diperbaiki, dan verifikasi produksi 1 alur E2E bersih
+lulus **36/36 cek** (termasuk login 3 peran, alur tiket penuh, approval, pembayaran,
+stok, nota, CSV, audit trail, role guard, revokasi token, SPA, docs, dan header
+keamanan). Tujuh persen sisanya bukan fitur yang belum dibuat, melainkan pembuktian
+di lingkungan produksi (MySQL sungguhan, uji beban 50 koneksi, verifikasi reload &
+log server, backup/restore produksi) dan penyelesaian ±78 test case manual pada
+matriks Bagian 7.
+
+---
+
+## 10. Bukti Deploy & Verifikasi Produksi Publik (16 Desember 2026)
+
+### 10.1 Identitas lingkungan
+
+| Item | Nilai |
+| --- | --- |
+| URL publik | `https://attamami.pythonanywhere.com` |
+| Health check | `https://attamami.pythonanywhere.com/api/health` |
+| Swagger UI | `https://attamami.pythonanywhere.com/api/docs` |
+| Host | PythonAnywhere (free tier, uWSGI) |
+| Database produksi | SQLite persisten `bisa.db` di filesystem PythonAnywhere |
+| Commit saat verifikasi | `3582b99` (`chore: hapus konfigurasi Docker, siapkan file deployment PythonAnywhere, dan rapikan launcher`) |
+| Tanggal eksekusi | 2026-12-16 (WITA) |
+| Metode | 1 alur E2E bersih memakai `scripts/verify_production.py` (tanpa loop/load test, hemat kuota CPU) |
+| Bukti JSON | `docs/bukti/produksi-2026-12-16.json` |
+| Akun demo | Admin `admin@bisa.id`, Mekanik `andi@bisa.id`, Customer `budi@bisa.id` (kata sandi tidak ditulis di dokumen/bukti) |
+
+### 10.2 Hasil health check publik
+
+```json
+{
+  "status": "ok",
+  "database": "ok",
+  "engine": "SQLite (bisa.db)",
+  "model": {
+    "loaded": true,
+    "classifier": "TF-IDF + Multinomial Naive Bayes",
+    "artifact": "damage_model.joblib"
+  }
+}
+```
+
+Status code `200`; respons juga memuat header `Content-Security-Policy`,
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cache-Control: no-store`,
+dan `Strict-Transport-Security` (HTTPS aktif).
+
+### 10.3 Ringkasan 5 suite uji lokal (setelah perubahan dokumen/skrip)
+
+| Suite | Jumlah cek | Hasil |
+| --- | ---: | --- |
+| `tests/smoke.py` | 25 | 25 PASS |
+| `tests/fitur_check.py` | 98 | 98 PASS |
+| `tests/testcase_10_fitur.py` | 30 | 30 PASS |
+| `tests/security_smoke.py` | 49 | 49 PASS |
+| `tests/optimization_check.py` | 10 | 10 PASS |
+| **Total lokal** | **212** | **212 PASS / 0 FAIL** |
+
+### 10.4 Ringkasan verifikasi produksi (36/36 PASS)
+
+| Kelompok | Cek | Hasil | Bukti singkat |
+| --- | ---: | :---: | --- |
+| Health | 1 | ✅ | `200`, `status=ok`, `database=ok`, `model.loaded=true`, `engine=SQLite (bisa.db)` |
+| Login 3 peran | 3 | ✅ | Admin/mekanik/customer `200`, token diterima, role sesuai |
+| Role guard & token | 5 | ✅ | Customer ke `/api/admin/parts` → `403`; tanpa token & token palsu → `401`; token setelah logout → `401` |
+| Analisis AI | 2 | ✅ | "rem bunyi berdecit saat ngerem" → 200, TF-IDF + Multinomial Naive Bayes, 3 item, estimasi Rp290.000–Rp350.000; "mobil saya rusak" → 200, `fallback: true` |
+| Tiket & integritas harga | 2 | ✅ | Tiket `BISA-261216-001` status `menunggu`; kirim `unit_price: 1` diabaikan, total tetap **Rp305.000** sesuai katalog |
+| Mekanik & approval | 10 | ✅ | Board 3 bucket; klaim → `dikerjakan`; 2 item tambahan PENDING (Aki 12V 60Ah & Ban 185/65 R15); `finish` saat pending → `409`; approve 1 → total naik ke **Rp1.155.000**; reject 1 → total tidak berubah; respons ulang → `409`; finish → `selesai_pengerjaan` |
+| Pembayaran & stok | 4 | ✅ | Bayar tunai → `selesai`, nota `INV-261216-0007`; stok Aki `6 → 5` (tepat 1×), Ban rejected tetap `12`; bayar ulang → `409`, stok tetap `5` |
+| Nota, CSV, audit trail | 4 | ✅ | Nota 200 berisi invoice & total, tanpa item rejected; mekanik buka nota → `403`; CSV `text/csv` berisi header `Nomor Nota`, baris `TOTAL`, invoice tiket; `ticket_events` mencatat 8 event (`created`, `claimed`, `item_requested` ×2, `item_approved`, `item_rejected`, `finished`, `paid`) |
+| Privacy | 1 | ✅ | Nomor HP customer di endpoint mekanik ter-mask `0812-****-7893` |
+| SPA, docs, mobile | 3 | ✅ | `/`, `/customer`, `/mekanik`, `/admin` → `200` index SPA; `/api/docs` → `200` Swagger UI lokal + `/api/openapi.json` 36 path; viewport meta ada, CSS `.btn` 48 px & `.btn--sm`/`--icon` 44 px tersaji |
+| Logout | 1 | ✅ | Logout `200`, token lama langsung `401` (`revoked_tokens`) |
+| **Total** | **36** | **36 PASS / 0 FAIL** | Bukti lengkap: `docs/bukti/produksi-2026-12-16.json` |
+
+### 10.5 Tabel E2E per peran (produksi)
+
+| Peran | Skenario | Hasil diharapkan | Hasil aktual | Status |
+| --- | --- | --- | --- | :---: |
+| Customer | Login & akses kendaraan | 200 + token, kendaraan tersedia | 200, role `customer`, kendaraan `DD 1234 AB` | ✅ |
+| Customer | Analisis keluhan jelas | Diagnosis + item + estimasi | 200, "Sistem Rem", 3 item, Rp290.000–350.000, `method=ml` | ✅ |
+| Customer | Analisis keluhan tidak dikenal | 200 + `fallback: true` | 200, `fallback: true`, bukan 500 | ✅ |
+| Customer | Buat tiket + manipulasi harga | 201, kode `BISA-YYMMDD-NNN`, total dari katalog | 201, `BISA-261216-001`, total Rp305.000 walau `unit_price: 1` | ✅ |
+| Customer | Lihat item pending | 2 item PENDING, total belum berubah | 2 pending, total tetap Rp305.000 | ✅ |
+| Customer | Setuju 1 item, tolak 1 item | Total hanya menghitung approved | Total Rp1.155.000; rejected tidak dihitung | ✅ |
+| Customer | Respons ulang item | 409 | 409 | ✅ |
+| Mekanik | Board & klaim tiket | 3 bucket, status `dikerjakan` | 200, 3 bucket; klaim 200 status `dikerjakan` | ✅ |
+| Mekanik | Tambah 2 sparepart + alasan | 201, item PENDING | 201, `pending_count` 1 lalu 2 | ✅ |
+| Mekanik | `finish` saat pending | 409 | 409 | ✅ |
+| Mekanik | Lihat HP customer | Ter-mask | `0812-****-7893` | ✅ |
+| Mekanik | Selesaikan tiket bersih | `selesai_pengerjaan` | 200, `selesai_pengerjaan` | ✅ |
+| Mekanik | Buka nota | 403 | 403 | ✅ |
+| Admin | Bayar tiket | 200, `selesai`, nomor nota | 200, `INV-261216-0007`, total Rp1.155.000 | ✅ |
+| Admin | Bayar ulang | 409, stok tidak terpotong lagi | 409, stok Aki tetap 5 | ✅ |
+| Admin | Ekspor CSV | Header + TOTAL + invoice | 200 `text/csv`, header & TOTAL ada, invoice ada | ✅ |
+| Lintas peran | Customer ke endpoint admin | 403 | 403 | ✅ |
+| Lintas peran | Tanpa token / token palsu | 401 | 401 / 401 | ✅ |
+| Lintas peran | Logout lalu token lama | 401 | 200 logout, lalu 401 | ✅ |
+
+### 10.6 Pemetaan 17 RF (lokal + produksi)
+
+| RF | Fitur | Bukti lokal | Bukti produksi | Status |
+| --- | --- | --- | --- | :---: |
+| RF-01 | Registrasi pengguna | 6 cek PASS | Tidak dijalankan di produksi (hemat kuota & hindari data sampah) | ✅ lokal |
+| RF-02 | Login & peran | 8 cek PASS | Login 3 peran 200, guard 403/401 | ✅ |
+| RF-03 | Logout | 3 cek PASS | Logout 200, token lama 401 | ✅ |
+| RF-04 | Analisis keluhan | 7 cek PASS | Keluhan jelas `method=ml`; keluhan aneh `fallback: true` | ✅ |
+| RF-05 | Estimasi biaya | 3 cek PASS | Estimasi Rp290.000–350.000 konsisten dengan total katalog Rp305.000 | ✅ |
+| RF-06 | Buat tiket | 6 cek PASS | 201 kode `BISA-261216-001`, status `menunggu`, total katalog | ✅ |
+| RF-07 | Antrean mekanik | 6 cek PASS | Board 3 bucket; klaim 200; masking HP | ✅ |
+| RF-08 | Tambahan item | 6 cek PASS | 2 item PENDING 201; `finish` saat pending 409 | ✅ |
+| RF-09 | Notifikasi approval | 5 cek PASS (polling) | Tidak diuji khusus di produksi | ✅ lokal |
+| RF-10 | Respon setuju/tolak | 7 cek PASS | Approve menambah total; reject tidak; ulang 409 | ✅ |
+| RF-11 | Kelola sparepart | 7 cek PASS | Hanya baca katalog via admin; CRUD tidak diuji produksi | ✅ lokal |
+| RF-12 | Kelola akun mekanik | 6 cek PASS | Tidak dijalankan di produksi | ✅ lokal |
+| RF-13 | Kasir / transaksi | 7 cek PASS | Bayar 200 + nota; bayar ulang 409 | ✅ |
+| RF-14 | Stok otomatis | 2 cek PASS (app-level) | Aki `6→5` sekali, Ban rejected tetap `12`; SQLite single-writer (bukan `FOR UPDATE`) | ✅* |
+| RF-15 | Nota digital | 5 cek PASS (print/save PDF) | Nota 200 invoice & total, tanpa item rejected; mekanik 403 | ✅ |
+| RF-16 | Riwayat servis | 4 cek PASS | Detail tiket & nota customer dapat diakses; halaman riwayat tidak diuji khusus | ✅ lokal |
+| RF-17 | Laporan + CSV | 6 cek PASS | Ekspor CSV 200 header + TOTAL + invoice; dashboard tidak diuji khusus di produksi | ✅ |
+| UMUM | Health/SPA/docs/404 | 4 cek PASS | Health 200 ok; SPA fallback 200; `/api/docs` 200; CSS mobile tersaji | ✅ |
+
+\* RF-14 di produksi berjalan di SQLite: `SELECT … FOR UPDATE` adalah **no-op** di SQLite. Yang membuktikan stok tidak terpotong dua kali adalah transaksi aplikasi + sifat single-writer SQLite + pengecekan status tiket; row-level locking baru benar-benar aktif di MySQL/MariaDB.
+
+### 10.7 Pemetaan 15 NFR (jujur, sesuai bukti)
+
+| NFR | Status | Bukti / catatan |
+| --- | :---: | --- |
+| NFR-01 estimasi < 4 detik | ✅ lokal | Terukur ±40–120 ms di lokal; latensi live belum diukur formal per request |
+| NFR-02 cari sparepart < 2 detik | ✅ lokal | Filter server + indeks; endpoint katalog 200 di produksi, latensi live belum diukur formal |
+| NFR-03 fallback bila AI gagal/timeout | ✅ | Keluhan "mobil saya rusak" → 200 `fallback: true` di produksi |
+| NFR-04 uptime 24/7 | ⚠️ sebagian | Free tier PythonAnywhere tidak memberi SLA; arsitektur stateless siap, bukan jaminan uptime |
+| NFR-05 row-level locking | ⚠️ sebagian | `with_for_update()` aktif di MySQL; **no-op di SQLite** produksi. Klaim row lock belum boleh dipakai sampai diuji di MySQL |
+| NFR-06 validasi JWT di backend | ✅ | 401 tanpa/palsu/revoked token, 403 lintas peran, terverifikasi live |
+| NFR-07 password bcrypt | ✅ | Hash `$2b$12$` diuji lokal; login produksi berhasil |
+| NFR-08 masking nomor HP | ✅ | Live: `0812-****-7893` |
+| NFR-09 kontras & tombol ≥44 px | ✅ | CSS live: `.btn` min-height 48 px, `.btn--sm`/`--icon` 44 px |
+| NFR-10 tipografi notifikasi | ✅ lokal | Diuji visual lokal; screenshot produksi still perlu diambil manual |
+| NFR-11 SPA responsif mobile | ✅ sebagian visual | Viewport meta & media query tersaji; uji visual di HP asli 390 px perlu manual |
+| NFR-12 ≥50 koneksi bersamaan | ❌ belum diuji | Tidak ada load test; jangan klaim lulus |
+| NFR-13 auto-backup 23:59 WITA | ⚠️ sebagian | `scripts/backup.py` + Task Scheduler ada; backup/restore produksi PythonAnywhere belum diuji |
+| NFR-14 dokumentasi API otomatis | ✅ | Live `/api/docs` 200 Swagger UI + `/api/openapi.json` 200 (36 path) |
+| NFR-15 pertukaran data JSON integer | ✅ | Respons API live memakai JSON dan total rupiah bulat (`305000`, `1155000`) |
+
+### 10.8 Deployment & keamanan (produksi)
+
+| Pemeriksaan | Hasil diharapkan | Hasil aktual | Status |
+| --- | --- | --- | :---: |
+| `GET /api/health` | 200, `ok`, database `ok`, model loaded, SQLite | Sesuai | ✅ |
+| Header keamanan | CSP, `nosniff`, `DENY`, `no-referrer`, HSTS | Semua ada pada respons live | ✅ |
+| Login 3 akun demo | 200 + token + role benar | Sesuai | ✅ |
+| Customer ke endpoint admin | 403 | 403 | ✅ |
+| Tanpa token / token palsu | 401 | 401 / 401 | ✅ |
+| Logout & revokasi token | Token lama 401 | 200 lalu 401 | ✅ |
+| Manipulasi harga tiket | Total tetap katalog | Rp305.000 (bukan Rp3) | ✅ |
+| Bayar ganda | 409 & stok tidak terpotong lagi | 409, stok tetap 5 | ✅ |
+| Masking HP | `0812-****-****` | `0812-****-7893` | ✅ |
+| CSV injection | Sel berawalan `=,+,-,@` diberi kutip | Diuji lokal (`security_smoke`/`fitur_check`); CSV live berisi header + TOTAL | ✅ lokal |
+| `TRUST_PROXY=1` | ProxyFix membaca `X-Forwarded-Proto` (HSTS muncul) | HSTS ada di respons live; uji unit TRUST_PROXY lulus di `security_smoke.py`; tidak dilakukan spam rate limit di produksi | ✅ konfigurasi |
+| DB down → health degraded / API JSON 500 | Health `degraded`; API JSON (`application/json`) bukan HTML | Diuji lokal (mode non-testing): health 200 `status=degraded`, `database=unreachable`; `/api/auth/me` dengan token valid → 500 JSON `{"error": "Terjadi kesalahan pada server."}` | ✅ lokal |
+| Persistensi setelah reload web app | Tiket & nota tetap ada | **Belum dijalankan** — butuh klik Reload di dashboard PythonAnywhere lalu jalankan `python scripts/verify_production.py --followup-ticket-id 7` | ⏳ manual |
+| Error log PythonAnywhere | Tidak ada 500/error fatal | **Belum dicek** — buka tab Error log di dashboard PythonAnywhere setelah verifikasi | ⏳ manual |
+| Rate limit agresif | Tidak diuji di produksi | Sengaja dilewati untuk menjaga kuota CPU free tier | — |
+
+### 10.9 Bug log verifikasi produksi
+
+| ID | Severity | Bug / temuan | Langkah reproduksi | Expected | Actual | Root cause | Fix / tindakan | Verifikasi | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PROD-BUG-01 | Info (bukan bug aplikasi) | Assertion skrip verifikasi untuk `/api/docs` mencari kata "Swagger", padahal halaman memakai `id="swagger-ui"` + bundle lokal | Menjalankan `scripts/verify_production.py` | Cek docs lulus | Respons 200, tetapi assertion skrip false | Kesalahan teks assertion di skrip baru | Assertion diperbaiki ke `id="swagger-ui"` dan `swagger-ui-bundle.js`; diverifikasi 1 GET `/api/docs` | 200, penanda ditemukan; 36/36 PASS | ✅ ditutup |
+| PROD-BUG-02 | Info (kebersihan bukti) | Potongan respons login di bukti JSON sempat memuat token JWT demo | Inspeksi file bukti | Token tidak boleh tersimpan | Token muncul di kolom `actual` cek login | Skrip mencetak potongan body login | Skrip diubah agar hanya mencatat `token_received`; bukti JSON disanitasi & dicek ulang | Tidak ada token/password di bukti | ✅ ditutup |
+| PROD-RISK-01 | Known limitation | `SELECT … FOR UPDATE` no-op di SQLite | Review kode + konteks DB produksi | Row lock mencegah race pembayaran | SQLite mengabaikan klausa; alur tetap aman untuk demo via transaksi + single-writer + cek status | Deviasi database dari SRS | Tidak diubah (di luar scope blocker); dicatat jujur di laporan | Uji bayar ganda live 409; stok tetap | ⚠️ risiko terdokumentasi |
+| PROD-RISK-02 | Medium | MySQL/MariaDB belum diuji end-to-end | — | 5 suite lulus di MySQL | Belum dilakukan | Lingkungan MySQL belum tersedia | Jalankan `schema_mysql.sql` + 5 suite bila waktu memungkinkan; `schema_mysql.sql` tersedia | — | ⏳ belum diuji |
+| PROD-RISK-03 | Medium | Uji beban 50 koneksi (NFR-12) belum ada | — | ≥50 koneksi bersamaan lulus | Belum diukur | Di luar kuota/waktu demo | Catat jujur; jangan klaim NFR-12 | — | ⏳ belum diuji |
+| PROD-RISK-04 | Low | Rate limiter in-memory per worker; token JWT di `localStorage` | Review kode | Skala multi-worker/HttpOnly cookie | Belum diimplementasikan | Keputusan desain/di luar RF wajib | Catat sebagai limitasi/upgrade path | — | ⚠️ risiko terdokumentasi |
+
+Tidak ditemukan **bug blocker** pada alur E2E produksi; seluruh alur kritis lulus pada percobaan pertama.
+
+### 10.10 Catatan jujur yang wajib disampaikan saat presentasi
+
+- **Database:** produksi demo memakai **SQLite persisten** di PythonAnywhere, bukan MariaDB seperti SRS. `schema_mysql.sql` tersedia dan kode mendukung `DB_ENGINE=mysql`; uji MySQL lokal belum dijalankan. Sebut ini sebagai deviasi sadar, bukan klaim "sudah MariaDB".
+- **Locking:** `SELECT … FOR UPDATE` tidak berefek di SQLite. Klaim yang benar: transaksi aplikasi + SQLite single-writer mencegah double payment pada demo; row-level locking baru valid setelah diuji di MySQL/MariaDB.
+- **AI:** akurasi **99,35%** berasal dari **korpus sintetis** (5-fold CV 99,41%, 1.535 sampel, TF-IDF 1–2 gram + Multinomial Naive Bayes `alpha=0.3`), bukan keluhan pelanggan nyata. Fallback rule-based aktif untuk label `INSPEKSI` atau probabilitas < 0,45; jangan klaim akurasi lapangan.
+- **Yang belum dibuktikan:** persistensi setelah reload web app (langkah manual), error log PythonAnywhere, backup/restore produksi, MySQL live, uji beban 50 koneksi, dan uptime SLA 24/7.
+
+### 10.11 Daftar screenshot yang perlu diambil manual dari URL publik
+
+Ambil screenshot dari `https://attamami.pythonanywhere.com` (simpan di `docs/bukti/` dengan nama berurutan, jangan masukkan token/secret):
+
+1. Landing page (`#/`) — tampilan desktop.
+2. Halaman login (`#/login`) dan hasil login Customer (`#/customer`).
+3. Customer: input keluhan + hasil analisis AI (`#/customer`) dengan estimasi biaya.
+4. Customer: detail tiket dengan item PENDING serta tombol Setujui/Tolak.
+5. Mekanik: papan antrean 3 bucket (`#/mekanik`) — pastikan HP customer ter-mask.
+6. Mekanik: modal tambah item + alasan.
+7. Admin: dashboard laporan pendapatan (`#/admin`) + grafik seri harian.
+8. Admin: halaman kasir (`#/admin/kasir`) dengan tiket siap bayar.
+9. Nota digital (`#/nota/<id>`) setelah pembayaran — tampilkan invoice & total.
+10. Admin: inventaris (`#/admin/inventaris`) — tunjukkan stok Aki berkurang setelah bayar.
+11. Swagger UI (`/api/docs`).
+12. Health check (`/api/health`) — status `ok`, `database: ok`, `model.loaded: true`.
+13. Tampilan mobile 390 px (landing atau halaman customer/mekanik) + tombol besar.
+14. Tab GitHub Actions (CI hijau) dan tab Error log PythonAnywhere (tidak ada 500).
+15. Tab Network/Console browser saat reload `#/customer`, `#/mekanik`, `#/admin` (tanpa 404/CSP error).
+
+### 10.12 Langkah manual penutup bukti produksi
+
+1. Buka dashboard PythonAnywhere → tab **Web** → klik **Reload** `attamami.pythonanywhere.com`.
+2. Tunggu ±10 detik, lalu jalankan dari lokal:
+   ```powershell
+   python scripts\verify_production.py --followup-ticket-id 7
+   ```
+   Hasil harus `PASS: data tiket & nota tetap ada setelah reload.` dan tersimpan di `docs/bukti/persistensi-YYYY-MM-DD.json`.
+3. Buka tab **Error log** PythonAnywhere, pastikan tidak ada traceback/500 selama verifikasi; simpan screenshot.
+4. Ambil screenshot pada daftar 10.11, lalu tambahkan tanggal & nama file ke laporan bila diperlukan.
+5. (Opsional, jika waktu cukup) Jalankan MySQL lokal dengan `schema_mysql.sql` dan ulangi 5 suite; catat hasilnya di Bagian 5, bukan diklaim sebelum dijalankan.

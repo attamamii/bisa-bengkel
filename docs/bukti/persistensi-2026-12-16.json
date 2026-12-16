@@ -1,0 +1,16 @@
+{
+  "checked_at_wita": "2026-12-16T14:21:16+08:00",
+  "ticket_id": 7,
+  "ticket_check": {
+    "status_code": 200,
+    "code": "BISA-261216-001",
+    "status": "selesai",
+    "invoice_number": "INV-261216-0007"
+  },
+  "nota_check": {
+    "status_code": 200,
+    "invoice_number": "INV-261216-0007",
+    "total": 1155000
+  },
+  "persistence_confirmed": true
+}

@@ -1,0 +1,470 @@
+{
+  "meta": {
+    "base_url": "https://attamami.pythonanywhere.com",
+    "health_url": "https://attamami.pythonanywhere.com/api/health",
+    "executed_at_wita": "2026-12-16T04:10:20+08:00",
+    "commit": "3582b99",
+    "environment": {
+      "python": "3.12.5",
+      "platform": "Windows-11-10.0.26300-SP0"
+    },
+    "note": "Satu alur E2E bersih; token dan kata sandi tidak disimpan.",
+    "checker_note": "Pemeriksaan PROD-02 tidak lagi menyertakan token di bukti; assertion PROD-31 diperbaiki untuk memeriksa div #swagger-ui dan bundle lokal, lalu diverifikasi ulang dengan satu GET /api/docs."
+  },
+  "summary": {
+    "total": 36,
+    "pass": 36,
+    "fail": 0,
+    "failed_ids": []
+  },
+  "checks": [
+    {
+      "id": "PROD-01",
+      "category": "health",
+      "name": "GET /api/health -> 200, status ok, database ok, model.loaded true, SQLite",
+      "passed": true,
+      "expected": "200 | status=ok | database=ok | model.loaded=true | engine=SQLite (bisa.db)",
+      "actual": "200 | {\"database\": \"ok\", \"engine\": \"SQLite (bisa.db)\", \"model\": {\"accuracy\": 0.9935, \"artifact\": \"damage_model.joblib\", \"classifier\": \"TF-IDF (1-2 gram) + Multinomial Naive Bayes\", \"loaded\": true, \"unknown_label\": \"INSPEKSI\"}, \"status\": \"ok\", \"time\": 1797365421.740526}"
+    },
+    {
+      "id": "PROD-02-admin",
+      "category": "auth",
+      "name": "Login admin (admin@bisa.id) -> 200 + token + role admin",
+      "passed": true,
+      "expected": "200 | role=admin | token ada",
+      "actual": "200 | role=admin | token_received=True"
+    },
+    {
+      "id": "PROD-02-mekanik",
+      "category": "auth",
+      "name": "Login mekanik (andi@bisa.id) -> 200 + token + role mekanik",
+      "passed": true,
+      "expected": "200 | role=mekanik | token ada",
+      "actual": "200 | role=mekanik | token_received=True"
+    },
+    {
+      "id": "PROD-02-customer",
+      "category": "auth",
+      "name": "Login customer (budi@bisa.id) -> 200 + token + role customer",
+      "passed": true,
+      "expected": "200 | role=customer | token ada",
+      "actual": "200 | role=customer | token_received=True"
+    },
+    {
+      "id": "PROD-03",
+      "category": "security",
+      "name": "Customer akses /api/admin/parts -> 403",
+      "passed": true,
+      "expected": "403",
+      "actual": "403 | {'error': 'Anda tidak memiliki hak akses untuk aksi ini.'}"
+    },
+    {
+      "id": "PROD-04",
+      "category": "security",
+      "name": "GET /api/auth/me tanpa token -> 401",
+      "passed": true,
+      "expected": "401",
+      "actual": "401 | {'error': 'Anda harus login untuk mengakses halaman ini.'}"
+    },
+    {
+      "id": "PROD-05",
+      "category": "security",
+      "name": "GET /api/auth/me token palsu -> 401",
+      "passed": true,
+      "expected": "401",
+      "actual": "401 | {'error': 'Token tidak valid. Silakan login kembali.'}"
+    },
+    {
+      "id": "PROD-06",
+      "category": "e2e",
+      "name": "Customer punya kendaraan untuk tiket",
+      "passed": true,
+      "expected": "kendaraan tersedia",
+      "actual": "200 | {'vehicles': [{'brand': 'Toyota', 'id': 1, 'label': 'DD 1234 AB · Toyota Avanza G', 'model': 'Avanza G', 'plate_number': 'DD 1234 AB', 'year': 2019}]}"
+    },
+    {
+      "id": "PROD-07",
+      "category": "ai",
+      "name": "Analisis keluhan jelas -> 200, diagnosis + item + estimasi",
+      "passed": true,
+      "expected": "200 | damages & items tidak kosong | estimate_min < estimate_max",
+      "actual": "200 | {\"analysis_id\": 4, \"complaint\": \"rem bunyi berdecit saat ngerem\", \"damages\": [{\"advice\": \"Hindari kecepatan tinggi. Rem yang berdecit atau blong perlu diperiksa sebelum kendaraan dipakai harian.\", \"code\": \"REM\", \"confidence\": 96, \"name\": \"Sistem Rem\", \"severit"
+    },
+    {
+      "id": "PROD-08",
+      "category": "ai",
+      "name": "Keluhan tidak dikenal -> 200, fallback true (bukan 500)",
+      "passed": true,
+      "expected": "200 | result.fallback=true",
+      "actual": "200 | {\"analysis_id\": 5, \"complaint\": \"mobil saya rusak\", \"damages\": [{\"advice\": \"Keluhan belum terpetakan otomatis. Mekanik akan melakukan inspeksi langsung untuk memastikan penyebabnya.\", \"code\": \"INSPEKSI\", \"confidence\": 40"
+    },
+    {
+      "id": "PROD-09",
+      "category": "e2e",
+      "name": "Customer buat tiket -> 201, kode BISA-YYMMDD-NNN, status menunggu",
+      "passed": true,
+      "expected": "201 | BISA-YYMMDD-NNN | status=menunggu",
+      "actual": "201 | code=BISA-261216-001 | status=menunggu | {'message': 'Tiket servis BISA-261216-001 berhasil dibuat.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi berdecit saat ngerem', 'created_at': '2026-12-15T20:10:51.856947', 'customer'"
+    },
+    {
+      "id": "PROD-10",
+      "category": "integrity",
+      "name": "Manipulasi unit_price/name klien diabaikan; total = harga katalog",
+      "passed": true,
+      "expected": "total=305000.0 (dari katalog server)",
+      "actual": "total=305000 | items=[('Kampas Rem Depan', 185000), ('Minyak Rem DOT 4', 45000), ('Jasa Ganti Kampas Rem', 75000)]"
+    },
+    {
+      "id": "PROD-11",
+      "category": "e2e",
+      "name": "Mekanik buka board -> 3 bucket tersedia",
+      "passed": true,
+      "expected": "200 | menunggu, dikerjakan, selesai_pengerjaan",
+      "actual": "200 | ['dikerjakan', 'menunggu', 'selesai_pengerjaan'] | {'buckets': {'dikerjakan': [{'code': 'BISA-261215-002', 'complaint': 'AC tidak dingin dan ada bunyi berisik dari blower kabin.', 'created_at': '2026-12-15T10:45"
+    },
+    {
+      "id": "PROD-12",
+      "category": "e2e",
+      "name": "Mekanik klaim tiket -> status dikerjakan",
+      "passed": true,
+      "expected": "200 | status=dikerjakan",
+      "actual": "200 | status=dikerjakan | {'message': 'Tiket BISA-261216-001 siap dikerjakan.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi berdecit saat ngerem', 'created_at': '2026-1"
+    },
+    {
+      "id": "PROD-13",
+      "category": "e2e",
+      "name": "Katalog sparepart menyediakan 2 item berstok untuk uji approval",
+      "passed": true,
+      "expected": "2 sparepart aktif dengan stok >= 2",
+      "actual": "200 | 22 item cocok"
+    },
+    {
+      "id": "PROD-14-1",
+      "category": "e2e",
+      "name": "Mekanik ajukan tambahan Aki 12V 60Ah + alasan -> 201 PENDING",
+      "passed": true,
+      "expected": "201 | pending_count=1",
+      "actual": "201 | pending_count=1 | {'message': 'Item tambahan diajukan. Menunggu persetujuan pelanggan.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi berdecit saat ngerem', 'cre"
+    },
+    {
+      "id": "PROD-14-2",
+      "category": "e2e",
+      "name": "Mekanik ajukan tambahan Ban 185/65 R15 + alasan -> 201 PENDING",
+      "passed": true,
+      "expected": "201 | pending_count=2",
+      "actual": "201 | pending_count=2 | {'message': 'Item tambahan diajukan. Menunggu persetujuan pelanggan.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi berdecit saat ngerem', 'cre"
+    },
+    {
+      "id": "PROD-15",
+      "category": "integrity",
+      "name": "Item PENDING belum menambah total tagihan",
+      "passed": true,
+      "expected": "pending_count=2 | total tetap 305000",
+      "actual": "200 | pending=2 | total=305000"
+    },
+    {
+      "id": "PROD-16",
+      "category": "privacy",
+      "name": "Masking nomor HP customer di endpoint mekanik (0812-****-7893)",
+      "passed": true,
+      "expected": "0812-****-7893",
+      "actual": "0812-****-7893"
+    },
+    {
+      "id": "PROD-17",
+      "category": "e2e",
+      "name": "Mekanik selesaikan saat item masih PENDING -> 409",
+      "passed": true,
+      "expected": "409",
+      "actual": "409 | {'error': 'Masih ada 2 item menunggu persetujuan pelanggan. Pastikan pelanggan merespons sebelum menutup pengerjaan.'}"
+    },
+    {
+      "id": "PROD-18",
+      "category": "e2e",
+      "name": "Customer melihat 2 item pending, total belum berubah",
+      "passed": true,
+      "expected": "2 item pending | total=305000",
+      "actual": "200 | pending=2 | total=305000"
+    },
+    {
+      "id": "PROD-19",
+      "category": "e2e",
+      "name": "Customer setuju item 1 -> total naik tepat sebesar subtotal item",
+      "passed": true,
+      "expected": "200 | total=1155000.0 | pending_count=1",
+      "actual": "200 | total=1155000 | pending=1"
+    },
+    {
+      "id": "PROD-20",
+      "category": "integrity",
+      "name": "Customer tolak item 2 -> total TIDAK bertambah (item rejected diabaikan)",
+      "passed": true,
+      "expected": "200 | total tetap 1155000.0 | pending_count=0",
+      "actual": "200 | total=1155000 | pending=0"
+    },
+    {
+      "id": "PROD-21",
+      "category": "e2e",
+      "name": "Customer respons ulang item yang sudah diputuskan -> 409",
+      "passed": true,
+      "expected": "409",
+      "actual": "409 | {'error': 'Item ini sudah direspons sebelumnya.'}"
+    },
+    {
+      "id": "PROD-22",
+      "category": "e2e",
+      "name": "Mekanik selesaikan tiket setelah semua item diputuskan -> selesai_pengerjaan",
+      "passed": true,
+      "expected": "200 | status=selesai_pengerjaan",
+      "actual": "200 | status=selesai_pengerjaan | {'message': 'Pengerjaan BISA-261216-001 selesai. Tiket diteruskan ke kasir.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi "
+    },
+    {
+      "id": "PROD-23",
+      "category": "e2e",
+      "name": "Admin bayar tiket -> 200, status selesai, nomor nota terbit",
+      "passed": true,
+      "expected": "200 | status=selesai | INV-YYMMDD-NNNN",
+      "actual": "200 | status=selesai | invoice=INV-261216-0007 | {'message': 'Transaksi selesai. Stok barang sudah diperbarui.', 'ticket': {'code': 'BISA-261216-001', 'complaint': 'rem bunyi berdecit saat "
+    },
+    {
+      "id": "PROD-24",
+      "category": "integrity",
+      "name": "Stok sparepart approved berkurang tepat 1, sparepart rejected tetap",
+      "passed": true,
+      "expected": "approved 6->5; rejected tetap 12",
+      "actual": "approved 6->5; rejected 12->12"
+    },
+    {
+      "id": "PROD-25",
+      "category": "integrity",
+      "name": "Bayar ulang tiket yang sama -> 409, stok tidak terpotong lagi",
+      "passed": true,
+      "expected": "409 | stok tetap",
+      "actual": "409 | stok 5->5 | {'error': 'Tiket ini sudah dibayar.'}"
+    },
+    {
+      "id": "PROD-26",
+      "category": "e2e",
+      "name": "Nota digital berisi nomor invoice + total, tanpa item rejected",
+      "passed": true,
+      "expected": "200 | invoice=INV-261216-0007 | total=1155000 | tanpa rejected",
+      "actual": "200 | invoice=INV-261216-0007 | total=1155000 | statuses=['approved', 'approved', 'approved', 'approved']"
+    },
+    {
+      "id": "PROD-27",
+      "category": "security",
+      "name": "Mekanik tidak boleh membuka nota -> 403",
+      "passed": true,
+      "expected": "403",
+      "actual": "403 | {'error': 'Nota hanya dapat diakses customer dan admin.'}"
+    },
+    {
+      "id": "PROD-28",
+      "category": "e2e",
+      "name": "Ekspor CSV -> 200 text/csv, ada header, baris TOTAL, dan invoice tiket",
+      "passed": true,
+      "expected": "200 | text/csv | header Nomor Nota | baris TOTAL | invoice tiket ada",
+      "actual": "200 | text/csv; charset=utf-8 | header=Nomor Nota,Tanggal Bayar (WITA),Kode Tiket,Pelanggan,Kendaraan,Mekanik,Metode,Ju | total=TOTAL,,,,,,,1,1155000 | invoice_ada=True"
+    },
+    {
+      "id": "PROD-29",
+      "category": "audit",
+      "name": "ticket_events mencatat seluruh perubahan status & approval",
+      "passed": true,
+      "expected": "event mencakup ['claimed', 'created', 'finished', 'item_approved', 'item_rejected', 'item_requested', 'paid']",
+      "actual": "200 | kinds=['created', 'claimed', 'item_requested', 'item_requested', 'item_approved', 'item_rejected', 'finished', 'paid']"
+    },
+    {
+      "id": "PROD-30",
+      "category": "spa",
+      "name": "GET /, /customer, /mekanik, /admin -> 200 index SPA (hash route aman di-refresh)",
+      "passed": true,
+      "expected": "semua 200 text/html berisi #app (fragment #/... tidak dikirim ke server)",
+      "actual": "[{\"path\": \"/\", \"status_code\": 200, \"content_type\": \"text/html; charset=utf-8\", \"ok\": true}, {\"path\": \"/customer\", \"status_code\": 200, \"content_type\": \"text/html; charset=utf-8\", \"ok\": true}, {\"path\": \"/mekanik\", \"status_code\": 200, \"content_type\": \"text/html; charset=utf-8\", \"ok\": true}, {\"path\": \"/admin\", \"status_code\": 200, \"content_type\": \"text/html; charset=utf-8\", \"ok\": true}]"
+    },
+    {
+      "id": "PROD-31",
+      "category": "docs",
+      "name": "/api/docs dan /api/openapi.json terbuka",
+      "passed": true,
+      "expected": "200 Swagger UI (div #swagger-ui + bundle lokal) | 200 OpenAPI JSON",
+      "actual": "docs=200 swagger_ui=True | spec=200 paths=36"
+    },
+    {
+      "id": "PROD-32",
+      "category": "mobile",
+      "name": "Viewport mobile & CSS tombol >= 44 px tersaji dari URL publik",
+      "passed": true,
+      "expected": "viewport meta ada | .btn min-height 48px, .btn--sm/--icon 44px",
+      "actual": "html=200 viewport=True | css=200 48px=True 44px=True"
+    },
+    {
+      "id": "PROD-33",
+      "category": "security",
+      "name": "Logout mencabut token (revoked_tokens); token lama ditolak 401",
+      "passed": true,
+      "expected": "logout 200 | /me dengan token lama 401",
+      "actual": "logout=200 | me_setelah_logout=401 | {'error': 'Sesi sudah berakhir. Silakan login kembali.'}"
+    }
+  ],
+  "artifacts": {
+    "health": {
+      "status_code": 200,
+      "body": {
+        "database": "ok",
+        "engine": "SQLite (bisa.db)",
+        "model": {
+          "accuracy": 0.9935,
+          "artifact": "damage_model.joblib",
+          "classifier": "TF-IDF (1-2 gram) + Multinomial Naive Bayes",
+          "loaded": true,
+          "unknown_label": "INSPEKSI"
+        },
+        "status": "ok",
+        "time": 1797365421.740526
+      }
+    },
+    "logins": [
+      {
+        "email": "admin@bisa.id",
+        "expected_role": "admin",
+        "status_code": 200,
+        "role": "admin",
+        "token_received": true
+      },
+      {
+        "email": "andi@bisa.id",
+        "expected_role": "mekanik",
+        "status_code": 200,
+        "role": "mekanik",
+        "token_received": true
+      },
+      {
+        "email": "budi@bisa.id",
+        "expected_role": "customer",
+        "status_code": 200,
+        "role": "customer",
+        "token_received": true
+      }
+    ],
+    "analysis_clear": {
+      "status_code": 200,
+      "complaint": "rem bunyi berdecit saat ngerem",
+      "method": "ml",
+      "classifier": "TF-IDF (1-2 gram) + Multinomial Naive Bayes",
+      "fallback": false,
+      "summary": "Sistem Rem",
+      "damages": [
+        "Sistem Rem"
+      ],
+      "item_names": [
+        "Kampas Rem Depan",
+        "Minyak Rem DOT 4",
+        "Jasa Ganti Kampas Rem"
+      ],
+      "estimate_min": 290000.0,
+      "estimate_max": 350000.0,
+      "catalog_total": 305000.0
+    },
+    "analysis_unknown": {
+      "status_code": 200,
+      "complaint": "mobil saya rusak",
+      "fallback": true,
+      "summary": "Inspeksi Menyeluruh",
+      "method": "fallback"
+    },
+    "ticket_created": {
+      "status_code": 201,
+      "ticket_id": 7,
+      "ticket_code": "BISA-261216-001",
+      "status": "menunggu",
+      "total_amount": 305000,
+      "expected_catalog_total": 305000.0,
+      "sent_unit_price": 1
+    },
+    "masked_phone": "0812-****-7893",
+    "payment": {
+      "status_code": 409,
+      "ticket_id": 7,
+      "ticket_code": "BISA-261216-001",
+      "invoice_number": "INV-261216-0007",
+      "total_paid": 1155000,
+      "total_after_approve": 1155000,
+      "method": "tunai",
+      "stock": {
+        "approved_part": {
+          "code": "ELK-01",
+          "name": "Aki 12V 60Ah",
+          "before": 6,
+          "after_first_pay": 5,
+          "after_second_pay": 5
+        },
+        "rejected_part": {
+          "code": "BAN-01",
+          "name": "Ban 185/65 R15",
+          "before": 12,
+          "after_first_pay": 12
+        }
+      },
+      "second_pay_status": 409
+    },
+    "nota": {
+      "status_code": 200,
+      "invoice_number": "INV-261216-0007",
+      "total": 1155000,
+      "item_names": [
+        "Kampas Rem Depan",
+        "Minyak Rem DOT 4",
+        "Jasa Ganti Kampas Rem",
+        "Aki 12V 60Ah"
+      ],
+      "payment_method": "tunai"
+    },
+    "csv": {
+      "status_code": 200,
+      "content_type": "text/csv; charset=utf-8",
+      "header": "Nomor Nota,Tanggal Bayar (WITA),Kode Tiket,Pelanggan,Kendaraan,Mekanik,Metode,Jumlah Item,Total (Rp)",
+      "total_row": "TOTAL,,,,,,,1,1155000",
+      "contains_invoice": true
+    },
+    "audit_events": {
+      "count": 8,
+      "kinds": [
+        "created",
+        "claimed",
+        "item_requested",
+        "item_requested",
+        "item_approved",
+        "item_rejected",
+        "finished",
+        "paid"
+      ],
+      "messages": [
+        "Tiket dibuat untuk DD 1234 AB dari hasil analisis keluhan.",
+        "Tiket diambil oleh Andi Firmansyah dan mulai dikerjakan.",
+        "Andi Firmansyah mengajukan 1 x Aki 12V 60Ah — menunggu persetujuan Customer.",
+        "Andi Firmansyah mengajukan 1 x Ban 185/65 R15 — menunggu persetujuan Customer.",
+        "Customer disetujui item 'Aki 12V 60Ah' (Rp 850.000).",
+        "Customer ditolak item 'Ban 185/65 R15' (Rp 850.000).",
+        "Pengerjaan selesai oleh Andi Firmansyah. Tiket diteruskan ke kasir.",
+        "Pembayaran TUNAI diterima. Nota INV-261216-0007 diterbitkan."
+      ]
+    },
+    "known_limits": [
+      "SELECT ... FOR UPDATE tidak aktif di SQLite (no-op); keamanan demo bertumpu pada transaksi + single-writer SQLite.",
+      "Uji beban 50 koneksi bersamaan belum dilakukan (NFR-12 belum dibuktikan).",
+      "Uptime 24/7 tidak dijamin oleh free tier PythonAnywhere (tidak ada SLA).",
+      "Rate limit in-memory per worker; TRUST_PROXY=1 diverifikasi dari konfigurasi, bukan uji spam di produksi.",
+      "Akurasi AI 99,35% berasal dari korpus sintetis (5-fold CV 99,41%, 1.535 sampel), bukan keluhan pelanggan nyata."
+    ],
+    "security_headers_health": {
+      "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+      "Cache-Control": "no-store",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains"
+    }
+  }
+}
