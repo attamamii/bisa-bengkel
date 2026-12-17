@@ -45,6 +45,7 @@ def create_app(config_class=Config) -> Flask:
     from .api.auth import bp as auth_bp
     from .api.customer import bp as customer_bp
     from .api.notifications import bp as notifications_bp
+    from .api.payments import bp as payments_bp
     from .api.tickets import bp as tickets_bp
     from .api.workshop import bp as workshop_bp
     from .openapi import register_docs
@@ -55,6 +56,7 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(workshop_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(notifications_bp)
+    app.register_blueprint(payments_bp)
 
     @app.before_request
     def start_request_timer():
@@ -98,10 +100,16 @@ def create_app(config_class=Config) -> Flask:
                 "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
             )
         else:
+            # Popup pembayaran Midtrans Snap (RF-13) memuat snap.js dan iframe
+            # dari domain Midtrans; selain itu CSP tetap ketat 'self'.
             csp = (
-                "default-src 'self'; script-src 'self'; "
+                "default-src 'self'; "
+                "script-src 'self' https://app.sandbox.midtrans.com https://app.midtrans.com; "
                 "style-src 'self' 'unsafe-inline'; font-src 'self'; "
-                "img-src 'self' data:; connect-src 'self'; form-action 'self'; "
+                "img-src 'self' data: https://*.midtrans.com; "
+                "connect-src 'self' https://*.midtrans.com; "
+                "frame-src https://app.sandbox.midtrans.com https://app.midtrans.com; "
+                "form-action 'self' https://*.midtrans.com; "
                 "object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
             )
         response.headers.setdefault("Content-Security-Policy", csp)
@@ -146,14 +154,21 @@ def create_app(config_class=Config) -> Flask:
             database = "unreachable"
 
         from .ai.engine import engine_status
+        from .payments import public_config as midtrans_public_config
 
         model = engine_status()
+        midtrans_cfg = midtrans_public_config()
         return jsonify(
             {
                 "status": "ok" if database == "ok" else "degraded",
                 "database": database,
                 "engine": Config.describe(),
                 "model": model,
+                "midtrans": {
+                    "configured": midtrans_cfg["configured"],
+                    "mock": midtrans_cfg["mock"],
+                    "is_production": midtrans_cfg["is_production"],
+                },
                 "time": time.time(),
             }
         )

@@ -1,6 +1,7 @@
 /* Halaman sisi Admin. */
 
 import { api, session } from "../api.js";
+import { cancelMidtransPayment, mockSettleMidtrans, payWithMidtrans } from "../midtrans.js";
 import {
   badge,
   closeModal,
@@ -763,7 +764,12 @@ export async function renderAdminCashier(root) {
                      ticket.pending_count
                        ? `<div class="warn-box" style="margin-top:12px">${icon("alert", 16)}
                             ${ticket.pending_count} item masih menunggu approval customer.</div>`
-                       : ""
+                       : ticket.payment_status
+                         ? `<div class="row" style="margin-top:12px">${badge(
+                               `Midtrans: ${ticket.payment_status}`,
+                               ticket.payment_status === "pending" ? "badge--yellow" : "badge--outline",
+                             )}</div>`
+                         : ""
                    }
                  </article>`,
                  )
@@ -831,9 +837,25 @@ function openPayModal(ticket, onDone) {
         <div class="field">
           <label class="label" for="method">Metode pembayaran</label>
           <select class="select" id="method" name="method">
+            <option value="midtrans">Midtrans (Virtual Account)</option>
             <option value="tunai">Tunai</option>
-            <option value="qris">QRIS</option>
+            <option value="qris">QRIS (input manual kasir)</option>
           </select>
+          <p class="hint" id="methodHint">
+            Midtrans membuka jendela pembayaran Virtual Account (BCA, BNI, BRI,
+            Mandiri, Permata, atau CIMB) untuk pelanggan. Tiket berstatus
+            lunas dan stok terpotong otomatis setelah Midtrans mengonfirmasi
+            pembayaran — bukan saat tombol ini ditekan.
+          </p>
+          ${
+            ticket.payment_status === "pending"
+              ? `<button class="btn btn--block" id="cancelMidtransBtn" type="button">
+                   ${icon("refresh", 16)} Batalkan transaksi pending (ganti bank VA pelanggan)
+                 </button>
+                 <p class="hint">Pakai tombol ini bila pelanggan ingin mengganti bank
+                 Virtual Account. Nomor VA lama menjadi tidak berlaku.</p>`
+              : ""
+          }
         </div>
       </div>`,
     footer: `
@@ -843,11 +865,52 @@ function openPayModal(ticket, onDone) {
       </button>`,
   });
 
+  overlay.querySelector("#cancelMidtransBtn")?.addEventListener("click", async (event) => {
+    const ok = await confirmDialog({
+      title: "Batalkan transaksi pending?",
+      message:
+        "Transaksi Midtrans yang sedang menunggu pembayaran akan dibatalkan " +
+        "dan nomor VA lamanya tidak berlaku lagi. Pelanggan dapat " +
+        "memilih bank Virtual Account lain pada transaksi berikutnya.",
+      confirmLabel: "Ya, batalkan",
+      danger: true,
+    });
+    if (!ok) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const data = await cancelMidtransPayment(ticket.id);
+      closeModal();
+      toast(data.message, "success");
+      onDone();
+    } catch (error) {
+      toast(error.message, "error");
+      button.disabled = false;
+    }
+  });
+
   overlay.querySelector("#payBtn")?.addEventListener("click", async (event) => {
-    event.target.disabled = true;
+    const button = event.currentTarget;
+    button.disabled = true;
     const method = overlay.querySelector("#method").value;
 
     try {
+      if (method === "midtrans") {
+        closeModal();
+        const { mock } = await payWithMidtrans(ticket.id);
+        if (mock) {
+          const ok = await confirmDialog({
+            title: "Mode simulasi demo",
+            message:
+              "MIDTRANS_MOCK=1 aktif: tidak ada halaman pembayaran Midtrans sungguhan. " +
+              "Tandai transaksi simulasi ini sebagai lunas untuk melanjutkan demo?",
+            confirmLabel: "Tandai lunas (simulasi)",
+          });
+          if (ok) await mockSettleMidtrans(ticket.id);
+        }
+        onDone();
+        return;
+      }
       const data = await api(`/api/admin/cashier/${ticket.id}/pay`, {
         method: "POST",
         body: { method },
@@ -857,7 +920,7 @@ function openPayModal(ticket, onDone) {
       onDone();
     } catch (error) {
       toast(error.message, "error");
-      event.target.disabled = false;
+      button.disabled = false;
     }
   });
 }

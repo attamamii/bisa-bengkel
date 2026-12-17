@@ -86,6 +86,27 @@ class Config:
     PASSWORD_MIN_LENGTH = int(os.getenv("PASSWORD_MIN_LENGTH", "8"))
     PASSWORD_MAX_BYTES = 72
 
+    # --- Midtrans Snap (pembayaran online RF-13) --------------------------
+    # Ambil dari dashboard Midtrans: Settings > Access Keys.
+    # Sandbox diawali "SB-Midtrans-Client-Key-..."/"SB-Server-Key-...";
+    # production tanpa awalan "SB-". Client Key boleh tampil di browser,
+    # Server Key adalah rahasia: hanya dipakai server (signature & API call).
+    MIDTRANS_SERVER_KEY = os.getenv("MIDTRANS_SERVER_KEY", "").strip()
+    MIDTRANS_CLIENT_KEY = os.getenv("MIDTRANS_CLIENT_KEY", "").strip()
+    MIDTRANS_IS_PRODUCTION = os.getenv("MIDTRANS_IS_PRODUCTION", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    # Mode simulasi offline untuk demo/CI tanpa akun Midtrans & tanpa internet.
+    # Transaksi dibuat lokal, pelunasan lewat endpoint mock-settle (hanya aktif
+    # bila flag ini 1) atau webhook yang ditandatangani dengan kunci simulasi.
+    # TIDAK PERNAH boleh aktif di production (ditolak oleh security_problems).
+    MIDTRANS_MOCK = os.getenv("MIDTRANS_MOCK", "0").strip().lower() in {"1", "true", "yes"}
+    # Mengabaikan vhost reverse-proxy untuk base URL callback Snap. Kosongkan
+    # agar base URL diambil dari request (host_url) saat transaksi dibuat.
+    MIDTRANS_BASE_URL = os.getenv("MIDTRANS_BASE_URL", "").strip().rstrip("/")
+
     @classmethod
     def secret_problems(cls) -> list[str]:
         """Masalah pada kunci rahasia (berlaku juga sebagai peringatan di dev)."""
@@ -113,6 +134,13 @@ class Config:
         problems = cls.secret_problems()
         if cls.AUTO_SEED:
             problems.append("AUTO_SEED harus false agar akun demo tidak dibuat di produksi.")
+        if cls.MIDTRANS_MOCK:
+            problems.append(
+                "MIDTRANS_MOCK harus 0 di produksi: mode simulasi bisa melunaskan "
+                "tiket tanpa pembayaran nyata."
+            )
+        if cls.MIDTRANS_IS_PRODUCTION and not cls.MIDTRANS_SERVER_KEY:
+            problems.append("MIDTRANS_IS_PRODUCTION=1 tetapi MIDTRANS_SERVER_KEY masih kosong.")
         return problems
 
     @staticmethod

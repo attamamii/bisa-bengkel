@@ -207,6 +207,12 @@ def create_ticket():
                         404,
                         {"items": "Sparepart tidak ditemukan."},
                     )
+                if not part.is_active:
+                    raise ApiError(
+                        "Sparepart pada estimasi sudah tidak aktif.",
+                        409,
+                        {"items": "Sparepart sudah dinonaktifkan."},
+                    )
                 item = TicketItem(
                     ticket_id=ticket.id,
                     kind="part",
@@ -225,6 +231,12 @@ def create_ticket():
                         "Jasa pada estimasi tidak ditemukan.",
                         404,
                         {"items": "Jasa tidak ditemukan."},
+                    )
+                if not service.is_active:
+                    raise ApiError(
+                        "Jasa pada estimasi sudah tidak aktif.",
+                        409,
+                        {"items": "Jasa sudah dinonaktifkan."},
                     )
                 item = TicketItem(
                     ticket_id=ticket.id,

@@ -2,6 +2,12 @@
 
 import { api, session } from "../api.js";
 import {
+  cancelMidtransPayment,
+  midtransReturnParams,
+  mockSettleMidtrans,
+  payWithMidtrans,
+} from "../midtrans.js";
+import {
   badge,
   confirmDialog,
   dateID,
@@ -69,9 +75,10 @@ function timeline(status) {
       ${steps
         .map((step, index) => {
           const done = index <= activeIndex;
+          const current = index === activeIndex;
           return `
-          <div class="timeline__item">
-            <span class="timeline__dot" style="${done ? "background:var(--red)" : "background:var(--white)"}"></span>
+          <div class="timeline__item ${done ? "is-done" : ""} ${current ? "is-current" : ""}">
+            <span class="timeline__dot" style="${done ? "background:var(--red)" : "background:var(--white)"}">${done ? icon("check", 14) : ""}</span>
             <div>
               <p class="small" style="text-transform:uppercase;letter-spacing:.08em;${done ? "" : "opacity:.45"}">${step.label}</p>
               <p class="hint" style="${done ? "" : "opacity:.45"}">${step.hint}</p>
@@ -727,9 +734,135 @@ export async function renderCustomerTickets(root) {
 
 /* ------------------------------------------------------------ Detail tiket */
 
+const PAYMENT_POLL_INTERVAL_MS = 4000;
+/* Snap VA berlaku 24 jam; batas ini hanya pengaman agar interval tidak hidup selamanya. */
+const PAYMENT_POLL_MAX_ATTEMPTS = 21600;
+let paymentPollTimer = null;
+
+/* Hentikan polling pembayaran. Dipanggil saat pindah halaman, render ulang,
+ * atau saat status pembayaran sudah final. */
+export function stopPaymentPolling() {
+  if (paymentPollTimer !== null) {
+    window.clearInterval(paymentPollTimer);
+    paymentPollTimer = null;
+  }
+  if (window.__bisaPaymentPoll != null) {
+    window.clearInterval(window.__bisaPaymentPoll);
+    window.__bisaPaymentPoll = null;
+  }
+}
+
+function hasPendingMidtransPayment(ticket) {
+  if (ticket.status !== "selesai_pengerjaan") return false;
+  if (ticket.payment_status === "pending") return true;
+  return (ticket.payments || []).some(
+    (payment) => payment.status === "pending" && payment.order_id,
+  );
+}
+
+/* Polling status pembayaran Midtrans tiap 4 detik ke endpoint yang sudah ada
+ * (`?sync=1` memicu server menanya Midtrans Status API dan mengupdate DB). */
+function startPaymentPolling(ticket, root, params) {
+  stopPaymentPolling();
+  if (!hasPendingMidtransPayment(ticket)) return;
+
+  const ticketId = ticket.id;
+  let attempts = 0;
+  let inFlight = false;
+
+  const timer = window.setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
+    attempts += 1;
+    if (attempts > PAYMENT_POLL_MAX_ATTEMPTS) {
+      stopPaymentPolling();
+      inFlight = false;
+      return;
+    }
+    try {
+      const synced = await api(`/api/tickets/${ticketId}/payment?sync=1`);
+      const pStatus = synced.payment?.status;
+      const tStatus = synced.ticket?.status;
+
+      if (
+        tStatus === "selesai" ||
+        ["settlement", "capture", "paid"].includes(pStatus)
+      ) {
+        stopPaymentPolling();
+        toast("Pembayaran Midtrans diterima. Tiket lunas!", "success");
+        await renderCustomerTicket(root, params);
+        return;
+      }
+
+      if (pStatus === "challenge") {
+        stopPaymentPolling();
+        toast(
+          "Pembayaran ditinjau sistem Midtrans (challenge). " +
+            "Coba Virtual Account lain lewat Ganti metode pembayaran.",
+          "error",
+        );
+        await renderCustomerTicket(root, params);
+        return;
+      }
+
+      if (["expire", "cancel", "deny", "failure", "refund"].includes(pStatus)) {
+        stopPaymentPolling();
+        toast(
+          `Transaksi Midtrans berakhir (${pStatus}). Buat transaksi baru untuk membayar.`,
+          "error",
+        );
+        await renderCustomerTicket(root, params);
+      }
+    } catch {
+      /* gangguan jaringan: coba lagi pada tick berikutnya */
+    } finally {
+      inFlight = false;
+    }
+  }, PAYMENT_POLL_INTERVAL_MS);
+
+  paymentPollTimer = timer;
+  window.__bisaPaymentPoll = timer;
+}
+
 export async function renderCustomerTicket(root, params) {
   const ticketId = params[0];
-  const { ticket } = await api(`/api/tickets/${ticketId}`);
+  stopPaymentPolling();
+  let { ticket } = await api(`/api/tickets/${ticketId}`);
+
+  /* Kembali dari halaman finish Midtrans atau masih ada transaksi pending:
+   * langsung cek status ke backend (tanpa menunggu interval 4 detik). Backend
+   * memanggil Status API Midtrans, memperbarui DB, lalu mengembalikan tiket
+   * terbaru. Parameter `order_id` dari redirect diteruskan agar transaksi yang
+   * dicek tepat transaksi yang dimaksud. */
+  const returnParams = midtransReturnParams();
+  const shouldSyncNow =
+    ticket.status !== "selesai" && (returnParams || hasPendingMidtransPayment(ticket));
+  if (shouldSyncNow) {
+    try {
+      const query = new URLSearchParams({ sync: "1" });
+      if (returnParams?.orderId) query.set("order_id", returnParams.orderId);
+      const synced = await api(
+        `/api/tickets/${ticketId}/payment?${query.toString()}`,
+      );
+      if (synced.ticket) ticket = synced.ticket;
+      if (returnParams || ticket.status === "selesai") {
+        toast(
+          ticket.status === "selesai"
+            ? "Pembayaran Midtrans diterima. Tiket lunas!"
+            : "Status pembayaran diperbarui dari Midtrans.",
+          ticket.status === "selesai" ? "success" : "info",
+        );
+      }
+    } catch {
+      /* status tetap seperti di database; polling 4 detik akan mencoba lagi */
+    }
+  }
+
+  if (returnParams) {
+    // Bersihkan query sebelum hash (mis. ?order_id=...&transaction_status=...)
+    // maupun query setelah hash tanpa membuang path aplikasi.
+    history.replaceState(null, "", `${window.location.pathname}#/customer/tiket/${ticketId}`);
+  }
 
   const canApprove = !["selesai", "dibatalkan"].includes(ticket.status);
   const pending = ticket.items.filter((item) => item.approval_status === "pending");
@@ -859,7 +992,32 @@ export async function renderCustomerTicket(root, params) {
                 ? `<p class="hint mt-4">Metode: ${esc(ticket.payment_method || "-")} · ${dateID(ticket.paid_at)}</p>
                    <p class="hint">Invoice: ${esc(ticket.invoice_number || "-")}</p>
                    <a class="btn btn--block mt-4" href="#/nota/${ticket.id}">${icon("print", 16)} Lihat nota</a>`
-                : `<p class="hint mt-4">Pembayaran dilakukan di kasir setelah pengerjaan selesai.</p>`
+                : ticket.status === "selesai_pengerjaan" && !ticket.pending_total
+                  ? `<p class="hint mt-4">Bayar online lewat Midtrans Virtual Account
+                       (BCA, BNI, BRI, Mandiri, Permata, atau CIMB) atau langsung di kasir bengkel.</p>
+                     ${
+                       ticket.payment_status === "pending"
+                         ? `<p class="hint mt-4">${icon("clock", 14)} Transaksi Midtrans terakhir menunggu pembayaran.
+                              Ingin mengganti bank VA? Tekan "Ganti metode pembayaran" di bawah —
+                              nomor VA lama dibatalkan dan kamu bisa memilih bank lain. Setelah
+                              membayar di halaman Midtrans, status diperiksa otomatis
+                              setiap 4 detik sampai lunas.</p>`
+                         : ""
+                     }
+                     <button class="btn btn--primary btn--block btn--wrap mt-4" id="payMidtransBtn">
+                       ${icon("wallet", 16)} Bayar via Virtual Account · ${rupiah(ticket.total_amount)}
+                     </button>
+                     <button class="btn btn--block mt-4" id="syncPaymentBtn">
+                       ${icon("refresh", 16)} Cek status pembayaran
+                     </button>
+                     ${
+                       ticket.payment_status === "pending"
+                         ? `<button class="btn btn--block mt-4" id="changeMethodBtn">
+                              ${icon("refresh", 16)} Ganti metode pembayaran
+                            </button>`
+                         : ""
+                     }`
+                  : `<p class="hint mt-4">Pembayaran dilakukan di kasir setelah pengerjaan selesai.</p>`
             }
           </article>
 
@@ -887,6 +1045,90 @@ export async function renderCustomerTicket(root, params) {
     }
   };
 
+  const startMidtransPayment = async (button) => {
+    button.disabled = true;
+    try {
+      const { mock, redirected } = await payWithMidtrans(ticket.id);
+      if (redirected) {
+        // Tab pembayaran terbuka terpisah; gambar ulang halaman ini supaya
+        // statusnya pending dan polling otomatis mulai berjalan. Tanpa ini
+        // halaman masih menampilkan keadaan sebelum transaksi dibuat.
+        await renderCustomerTicket(root, params);
+        return;
+      }
+      if (mock) {
+        const ok = await confirmDialog({
+          title: "Mode simulasi demo",
+          message:
+            "MIDTRANS_MOCK=1 aktif: tidak ada halaman pembayaran Midtrans sungguhan. " +
+            "Tandai transaksi simulasi ini sebagai lunas untuk melanjutkan demo?",
+          confirmLabel: "Tandai lunas (simulasi)",
+        });
+        if (ok) await mockSettleMidtrans(ticket.id);
+        else button.disabled = false;
+        return;
+      }
+      // Popup Snap sudah terbuka: render ulang agar status pending tampil dan
+      // polling 4 detik aktif selama pelanggan menyelesaikan pembayaran.
+      await renderCustomerTicket(root, params);
+    } catch (error) {
+      toast(error.message, "error");
+      button.disabled = false;
+    }
+  };
+
+  document.getElementById("payMidtransBtn")?.addEventListener("click", (event) =>
+    startMidtransPayment(event.currentTarget),
+  );
+
+  /* Ingin ganti bank VA di halaman Midtrans? Batalkan transaksi pending itu
+   * (nomor VA lama tidak berlaku), lalu langsung buat transaksi baru supaya
+   * pelanggan bisa memilih bank VA lain. */
+  document.getElementById("changeMethodBtn")?.addEventListener("click", async (event) => {
+    const ok = await confirmDialog({
+      title: "Ganti metode pembayaran?",
+      message:
+        "Transaksi Midtrans yang sedang pending akan dibatalkan dan nomor " +
+        "VA lamanya tidak berlaku lagi. Kemudian transaksi baru dibuat agar " +
+        "Anda bisa memilih bank Virtual Account lain.",
+      confirmLabel: "Ya, ganti metode",
+    });
+    if (!ok) return;
+
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const data = await cancelMidtransPayment(ticket.id);
+      toast(data.message, "info");
+      await startMidtransPayment(button);
+    } catch (error) {
+      toast(error.message, "error");
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById("syncPaymentBtn")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const synced = await api(`/api/tickets/${ticket.id}/payment?sync=1`);
+      const pStatus = synced.payment?.status;
+      const message =
+        synced.ticket.status === "selesai"
+          ? "Pembayaran Midtrans diterima. Tiket lunas!"
+          : pStatus === "challenge"
+            ? "Pembayaran ditinjau sistem Midtrans (challenge). Coba Virtual Account lain lewat Ganti metode pembayaran."
+            : ["expire", "cancel", "deny", "failure"].includes(pStatus)
+              ? `Transaksi Midtrans berakhir (${pStatus}). Buat transaksi baru untuk membayar.`
+              : "Status pembayaran belum lunas. Selesaikan pembayaran di Midtrans dulu; status akan terus diperiksa otomatis.";
+      toast(message, synced.ticket.status === "selesai" ? "success" : "info");
+      await renderCustomerTicket(root, params);
+    } catch (error) {
+      toast(error.message, "error");
+      button.disabled = false;
+    }
+  });
+
   root.querySelectorAll("[data-approve]").forEach((button) => {
     button.addEventListener("click", () => decide(button.dataset.approve, "approved"));
   });
@@ -901,6 +1143,8 @@ export async function renderCustomerTicket(root, params) {
       if (ok) decide(button.dataset.reject, "rejected");
     });
   });
+
+  startPaymentPolling(ticket, root, params);
 }
 
 /* ----------------------------------------------------------- Riwayat servis */

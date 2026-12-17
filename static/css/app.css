@@ -350,6 +350,20 @@ button {
 .btn--sm { min-height: 44px; padding: 0 14px; font-size: 0.72rem; box-shadow: var(--shadow-xs); }
 .btn--lg { min-height: 58px; padding: 0 28px; font-size: 0.9rem; }
 .btn--block { width: 100%; }
+/* Tombol dengan label panjang di kolom sempit: teks boleh wrap agar tidak
+ * meluber keluar kotak tombol. */
+.btn--wrap {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  height: auto;
+  padding: 12px 14px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.btn--wrap > svg { flex: 0 0 auto; }
 .btn--icon { padding: 0; width: 44px; min-height: 44px; flex: 0 0 auto; }
 
 .btn:disabled,
@@ -1023,11 +1037,23 @@ button {
 }
 
 .timeline__dot {
+  display: grid;
+  place-items: center;
   width: 22px;
   height: 22px;
   background: var(--yellow);
   border: var(--bw-thin) solid var(--ink);
   margin-top: 2px;
+}
+
+.timeline__dot svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.timeline__item.is-done .timeline__dot {
+  color: var(--ink);
 }
 
 .timeline__item::before {

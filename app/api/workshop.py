@@ -96,15 +96,20 @@ def _today_done() -> int:
 
 
 @bp.post("/tickets/<int:ticket_id>/claim")
-@roles_required(*STAFF)
+@roles_required(ROLE_MEKANIK)
 def claim(ticket_id: int):
-    """Mekanik mengambil tiket dari antrean."""
+    """Mekanik mengambil tiket dari antrean.
+
+    Hanya mekanik yang boleh mengklaim: bila admin bisa mengklaim, tiket
+    berpindah ke status `dikerjakan` tanpa `mechanic_id` dan tidak bisa
+    dilanjutkan oleh mekanik mana pun.
+    """
     user = g.current_user
     ticket = _ticket_or_404(ticket_id)
 
     if ticket.status != STATUS_MENUNGGU:
         raise ApiError("Tiket ini sudah diambil atau sedang diproses.", 409)
-    if user.role == ROLE_MEKANIK and ticket.mechanic_id not in (None, user.id):
+    if ticket.mechanic_id not in (None, user.id):
         raise ApiError("Tiket sudah diklaim mekanik lain.", 409)
 
     # Update bersyarat = klaim atomik. Dua mekanik yang menekan "Klaim" pada
@@ -114,9 +119,7 @@ def claim(ticket_id: int):
     ).update(
         {
             Ticket.status: STATUS_DIKERJAKAN,
-            Ticket.mechanic_id: user.id
-            if user.role == ROLE_MEKANIK
-            else ticket.mechanic_id,
+            Ticket.mechanic_id: user.id,
             Ticket.updated_at: utcnow(),
         },
         synchronize_session=False,
@@ -139,7 +142,7 @@ def claim(ticket_id: int):
 
 
 @bp.post("/tickets/<int:ticket_id>/finish")
-@roles_required(*STAFF)
+@roles_required(ROLE_MEKANIK)
 def finish(ticket_id: int):
     """Mekanik menandai pengerjaan selesai → masuk meja kasir."""
     user = g.current_user

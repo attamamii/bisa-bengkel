@@ -98,6 +98,25 @@ CREATE TABLE IF NOT EXISTS tickets (
 	FOREIGN KEY(mechanic_id) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS payments (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	ticket_id INTEGER NOT NULL, 
+	order_id VARCHAR(64) NOT NULL, 
+	snap_token VARCHAR(128), 
+	redirect_url TEXT, 
+	transaction_id VARCHAR(64), 
+	payment_type VARCHAR(32), 
+	status VARCHAR(24) NOT NULL, 
+	midtrans_status VARCHAR(32), 
+	gross_amount NUMERIC(12, 2) NOT NULL, 
+	raw_response TEXT NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	updated_at DATETIME NOT NULL, 
+	paid_at DATETIME, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(ticket_id) REFERENCES tickets (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS ticket_events (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
 	ticket_id INTEGER NOT NULL, 

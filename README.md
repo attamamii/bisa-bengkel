@@ -11,7 +11,7 @@ Tugas Besar mata kuliah **IPPL** — Semester 5.
 - **Frontend**: SPA vanilla JavaScript (ES Modules, hash router, tanpa framework)
 - **Auth**: JWT (HS256) + Bcrypt (12 rounds)
 - **UI**: neo-brutalism (border hitam 4px, hard shadow, krem `#FFFDF5`, font Space Grotesk)
-- **Total API**: 42 endpoint, semuanya terdokumentasi otomatis di Swagger UI
+- **Total API**: 49 endpoint, semuanya terdokumentasi otomatis di Swagger UI
 
 > Penjelasan arsitektur lengkap, alasan pemilihan teknologi, dan riwayat revisi
 > dari versi awal sampai sekarang ada di [`docs/ARSITEKTUR.md`](docs/ARSITEKTUR.md).
@@ -197,7 +197,7 @@ Tubes_ippl_bisa/
 | RF-10 | Respon setuju/tolak | `POST /api/tickets/<id>/decision` menghitung ulang total tagihan | `app/api/tickets.py` |
 | RF-11 | Kelola sparepart (CRUD) | `GET/POST /api/admin/parts`, `PUT/DELETE /api/admin/parts/<id>` | `app/api/admin.py`, `pages/admin.js` |
 | RF-12 | Kelola akun mekanik | `GET/POST /api/admin/mechanics`, `PUT /api/admin/mechanics/<id>` (aktif/nonaktif) | `app/api/admin.py` |
-| RF-13 | Kasir / selesaikan transaksi | `GET /api/admin/cashier`, `POST /api/admin/cashier/<id>/pay` (tunai & non-tunai) | `app/api/admin.py` |
+| RF-13 | Kasir / selesaikan transaksi (+ pembayaran online Midtrans Snap) | `GET /api/admin/cashier`, `POST /api/admin/cashier/<id>/pay` (`tunai`/`qris` langsung lunas, `midtrans` membuat transaksi Snap), `POST /api/tickets/<id>/payment/midtrans`, webhook `POST /api/payments/midtrans/notification` (verifikasi signature SHA-512 → lunas + potong stok lewat satu jalur `finalize_ticket_payment()`) | `app/api/admin.py`, `app/api/payments.py`, `app/payments.py` |
 | RF-14 | Pembaruan stok otomatis | Stok dipotong saat pembayaran, dengan `SELECT … FOR UPDATE` agar aman dari race condition | `app/api/admin.py:289` |
 | RF-15 | Nota digital | `GET /api/tickets/<id>/nota` + halaman `#/nota/<id>` siap cetak | `app/api/tickets.py`, `pages/nota.js` |
 | RF-16 | Riwayat servis | `GET /api/customer/summary` + halaman `#/customer/riwayat` berisi total biaya per kendaraan | `pages/customer.js` |
@@ -258,6 +258,70 @@ Keterangan: ✅ terpenuhi dan bisa dibuktikan saat demo · ⚠️ terpenuhi seba
 
 ---
 
+### 4.4 Pembayaran online Midtrans Snap (RF-13)
+
+Selain tunai/QRIS manual di kasir, pelanggan bisa membayar sendiri lewat
+**Midtrans Snap** khusus **Virtual Account** (BCA, BNI, BRI, Mandiri, Permata,
+CIMB — dibatasi lewat `enabled_payments` di `app/payments.py`):
+
+1. Tiket berstatus `selesai_pengerjaan` tanpa item pending → customer menekan
+   **Bayar via Virtual Account** di detail tiket (atau admin memilih metode
+   `midtrans` di kasir).
+2. Server membuat transaksi di `POST /snap/v1/transactions` dengan Basic Auth
+   Server Key, menyimpan baris `payments` (order_id unik per percobaan), dan
+   mengembalikan `snap_token` + `redirect_url`.
+3. Browser membuka popup Snap. **Tiket tidak pernah lunas berdasarkan popup** —
+   ia lunas setelah webhook `POST /api/payments/midtrans/notification`
+   terverifikasi (signature SHA-512 + nominal persis), atau setelah status
+   disinkronkan dari API Midtrans (`GET /api/tickets/<id>/payment?sync=1`,
+   tombol "Cek status pembayaran" — jalur ini yang dipakai saat demo lokal
+   karena webhook Midtrans tidak bisa menjangkau `127.0.0.1`).
+4. Pelunasan, pemotongan stok, dan penerbitan nota memakai satu fungsi yang
+   sama dengan jalur tunai (`finalize_ticket_payment()` di `app/payments.py`),
+   dan idempoten: webhook settlement yang datang dua kali tidak memotong stok
+   dua kali.
+5. **Ganti metode pembayaran**: bila pelanggan ingin mengganti bank Virtual
+   Account di halaman Snap, tekan **Ganti metode pembayaran** di detail tiket
+   (atau tombol batalkan di kasir). Transaksi pending di-expire ke Midtrans
+   dan ditandai `cancel` (`POST /api/tickets/<id>/payment/midtrans/cancel`)
+   — nomor VA lama tidak berlaku lagi — lalu transaksi baru dengan `order_id`
+   baru dibuat.
+6. **Polling status** (tetap berlaku untuk semua status): halaman detail tiket
+   memeriksa status otomatis tiap 4 detik selama transaksi pending — dimulai
+   setelah transaksi dibuat/popup Snap dibuka atau saat tiket masih punya
+   transaksi pending (webhook tidak bisa menjangkau localhost saat demo).
+   Interval dihentikan (`clearInterval`) begitu status final
+   (`settlement`/`capture`, `expire`, `cancel`, `deny`, `failure`) dan juga
+   saat pengguna pindah halaman. Frontend juga memanggil
+   `POST /api/payments/sync-pending` secara berkala dari polling notifikasi,
+   sehingga status berubah jadi lunas walaupun pelanggan sudah berpindah
+   halaman setelah membayar di tab Midtrans.
+
+Konfigurasi (`.env`):
+
+```dotenv
+MIDTRANS_SERVER_KEY=SB-Server-Key-...     # dari dashboard Midtrans > Settings > Access Keys
+MIDTRANS_CLIENT_KEY=SB-Midtrans-Client-Key-...
+MIDTRANS_IS_PRODUCTION=false              # false = sandbox, true = production
+MIDTRANS_MOCK=1                           # hanya demo offline; ditolak di production
+```
+
+- **Demo tanpa akun/internet:** biarkan `MIDTRANS_MOCK=1` (sudah terisi di
+  `.env` lokal). Transaksi dibuat di lokal dan tombol simulasi melunasi tiket
+  lewat alur webhook yang sama.
+- **Sandbox sungguhan:** daftar di <https://dashboard.sandbox.midtrans.com>,
+  isi kedua kunci, ubah `MIDTRANS_MOCK=0`, restart server. Untuk webhook
+  otomatis, server harus bisa dijangkau publik (mis. tunnel `ngrok http 5000`
+  saat demo lokal) lalu daftarkan URL
+  `https://<domain-publik>/api/payments/midtrans/notification` di dashboard
+  (Settings → Configuration → Payment Notification URL).
+- Uji khusus: `python tests/midtrans_check.py` (46 pemeriksaan: signature,
+  webhook palsu/salah nominal, expire → buat ulang, settlement idempoten,
+  payload Snap asli dengan `urlopen` ter-patch, `enabled_payments` VA-only,
+  endpoint `?sync=1&order_id=...` memanggil Status API, self-heal tiket lama).
+
+---
+
 ## 5. Fitur Pendukung untuk Demo
 
 | Fitur | Cara akses |
@@ -290,12 +354,14 @@ python tests\fitur_check.py     # 98 pemeriksaan 17 RF: happy / bad / blocker
 python tests\testcase_10_fitur.py  # 30 kasus sesuai TEST_CASE.txt: normal / anomaly / blocker
 python tests\security_smoke.py  # uji keamanan autentikasi (JWT, rate limit, header, CSV)
 python tests\optimization_check.py  # WAL, N+1, pagination, agregasi SQL, aset lokal
+python tests\regression_check.py  # 21 uji regresi: klaim admin, ringkasan, is_active, katalog nonaktif
+python tests\midtrans_check.py    # 46 uji Midtrans Snap: signature, webhook, settlement idempoten, ganti metode, payload API + enabled_payments VA, sync=1, self-heal
 python tests\gen_schema.py      # regenerasi schema_mysql.sql dari model SQLAlchemy
 ```
 
-Kelima skrip uji memakai basis data SQLite terpisah di folder `tests/`, jadi tidak
+Ketujuh skrip uji memakai basis data SQLite terpisah di folder `tests/`, jadi tidak
 mengubah data demo di `bisa.db` dan hasilnya konsisten walau dijalankan berulang.
-CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan `ruff` + kelima skrip
+CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan `ruff` + ketujuh skrip
 tersebut pada setiap push/PR.
 
 ### Optimasi yang sudah diterapkan
@@ -325,7 +391,7 @@ Hasil backup berupa `backups/bisa-YYYYMMDD-HHMMSS.sql.gz`
 
 ---
 
-## 6. Daftar 42 Endpoint API
+## 6. Daftar 49 Endpoint API
 
 **Publik / auth**
 
@@ -369,6 +435,18 @@ POST   /api/admin/mechanics                  PUT    /api/admin/mechanics/<id>
 GET    /api/admin/customers
 ```
 
+**Pembayaran Midtrans (RF-13)**
+
+```
+GET    /api/payments/midtrans/config
+POST   /api/payments/midtrans/notification        (webhook, tanpa JWT)
+POST   /api/tickets/<id>/payment/midtrans         (customer pemilik / admin)
+POST   /api/tickets/<id>/payment/midtrans/cancel  (batalkan pending → ganti metode)
+GET    /api/tickets/<id>/payment?sync=1
+POST   /api/payments/sync-pending                 (sinkronisasi latar belakang)
+POST   /api/tickets/<id>/payment/midtrans/mock-settle   (hanya MIDTRANS_MOCK=1)
+```
+
 ---
 
 ## 7. Panduan Demo / Presentasi (7–8 menit)
@@ -390,7 +468,7 @@ tanpa logout berulang).
 | 4:40 | Login admin → Kasir → bayar | RF-13 + RF-14: stok sparepart berkurang di menu Inventaris |
 | 5:20 | Buka nota digital, tekan Cetak | RF-15 |
 | 5:50 | Dashboard: periode harian/bulanan → **Unduh CSV** | RF-17 |
-| 6:20 | Buka `/api/docs` | NFR-14: 42 endpoint terdokumentasi otomatis |
+| 6:20 | Buka `/api/docs` | NFR-14: 49 endpoint terdokumentasi otomatis |
 | 6:40 | Detail tiket → "Jejak aktivitas" | Audit trail seluruh transisi status |
 | 7:00 | Jalankan `scripts\backup.py` di terminal | NFR-13: file `.sql.gz` terbentuk |
 | 7:30 | Persempit jendela ke lebar HP | NFR-11: layout tetap rapi, tabel antrean jadi kartu |

@@ -41,3 +41,9 @@ jobs:
 
       - name: Optimization checks
         run: python tests/optimization_check.py
+
+      - name: Regression checks
+        run: python tests/regression_check.py
+
+      - name: Midtrans payment checks (RF-13)
+        run: python tests/midtrans_check.py

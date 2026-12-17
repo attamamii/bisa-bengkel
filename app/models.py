@@ -38,7 +38,31 @@ APPROVAL_REJECTED = "rejected"
 ITEM_ESTIMASI = "estimasi"
 ITEM_TAMBAHAN = "tambahan"
 
-PAYMENT_METHODS = ("tunai", "qris")
+PAYMENT_METHODS = ("tunai", "qris", "midtrans")
+
+# --- Status transaksi Midtrans (kolom payments.status) --------------------
+# Nilai ternormalisasi dari `transaction_status` yang dikirim Midtrans;
+# status mentah Midtrans selalu disimpan di payments.midtrans_status.
+PAYMENT_PENDING = "pending"
+PAYMENT_SETTLEMENT = "settlement"
+PAYMENT_EXPIRE = "expire"
+PAYMENT_CANCEL = "cancel"
+PAYMENT_DENY = "deny"
+PAYMENT_FAILURE = "failure"
+PAYMENT_REFUND = "refund"
+PAYMENT_CHALLENGE = "challenge"
+PAYMENT_STATUSES = (
+    PAYMENT_PENDING,
+    PAYMENT_SETTLEMENT,
+    PAYMENT_EXPIRE,
+    PAYMENT_CANCEL,
+    PAYMENT_DENY,
+    PAYMENT_FAILURE,
+    PAYMENT_REFUND,
+    PAYMENT_CHALLENGE,
+)
+# Status yang dianggap "uang sudah masuk" sehingga tiket boleh dilunasi.
+PAYMENT_PAID_STATUSES = (PAYMENT_SETTLEMENT,)
 
 # --- Jenis peristiwa tiket (audit trail + notifikasi) ---------------------
 EVENT_CREATED = "created"
@@ -48,6 +72,8 @@ EVENT_ITEM_APPROVED = "item_approved"
 EVENT_ITEM_REJECTED = "item_rejected"
 EVENT_FINISHED = "finished"
 EVENT_PAID = "paid"
+EVENT_PAYMENT_CREATED = "payment_created"
+EVENT_PAYMENT_FAILED = "payment_failed"
 
 
 def utcnow() -> datetime:
@@ -246,6 +272,17 @@ class Ticket(db.Model):
         cascade="all, delete-orphan",
         order_by="TicketEvent.id",
     )
+    payments = db.relationship(
+        "Payment",
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+        order_by="Payment.id",
+    )
+
+    @property
+    def latest_payment(self):
+        """Transaksi pembayaran terakhir (biasanya Midtrans), atau None."""
+        return self.payments[-1] if self.payments else None
 
     @property
     def pending_items(self):
@@ -305,11 +342,62 @@ class Ticket(db.Model):
             "payment_method": self.payment_method,
             "paid_at": self.paid_at.isoformat() if self.paid_at else None,
             "invoice_number": self.invoice_number,
+            "payment_status": self.latest_payment.status if self.latest_payment else None,
         }
         if detail:
             data["items"] = [item.to_dict() for item in self.items]
             data["events"] = [event.to_dict() for event in self.events]
+            data["payments"] = [payment.to_dict() for payment in self.payments]
         return data
+
+class Payment(db.Model):
+    """Satu percobaan pembayaran online (Midtrans Snap) untuk sebuah tiket.
+
+    Tabel terpisah — bukan kolom baru di `tickets` — supaya basis data lama
+    yang sudah terisi tetap bekerja: `db.create_all()` cukup membuat tabel
+    baru ini tanpa ALTER TABLE. Satu tiket bisa punya banyak Payment karena
+    transaksi yang kedaluwarsa/dibatalkan di Midtrans perlu dibuat ulang
+    dengan `order_id` baru; kolom `tickets.payment_method/paid_at/
+    invoice_number` tetap menjadi sumber kebenaran setelah lunas.
+    """
+
+    __tablename__ = "payments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("tickets.id"), nullable=False, index=True)
+    # order_id yang dikirim ke Midtrans (unik per percobaan), maks. 50 karakter.
+    order_id = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    snap_token = db.Column(db.String(128), nullable=True)
+    redirect_url = db.Column(db.Text, nullable=True)
+    transaction_id = db.Column(db.String(64), nullable=True, index=True)
+    payment_type = db.Column(db.String(32), nullable=True)  # qris, va_bca, credit_card, ...
+    status = db.Column(db.String(24), nullable=False, default=PAYMENT_PENDING, index=True)
+    midtrans_status = db.Column(db.String(32), nullable=True)
+    gross_amount = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    raw_response = db.Column(db.Text, nullable=False, default="{}")  # JSON notifikasi terakhir
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+    paid_at = db.Column(db.DateTime, nullable=True)
+
+    ticket = db.relationship("Ticket", back_populates="payments")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "ticket_id": self.ticket_id,
+            "order_id": self.order_id,
+            "snap_token": self.snap_token,
+            "redirect_url": self.redirect_url,
+            "transaction_id": self.transaction_id,
+            "payment_type": self.payment_type,
+            "status": self.status,
+            "midtrans_status": self.midtrans_status,
+            "gross_amount": money(self.gross_amount),
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "paid_at": self.paid_at.isoformat() if self.paid_at else None,
+        }
+
 
 class TicketEvent(db.Model):
     """Jejak audit setiap perubahan penting pada tiket servis.

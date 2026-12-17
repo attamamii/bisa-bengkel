@@ -5,11 +5,11 @@ from datetime import timedelta
 from flask import Blueprint, Response, g, jsonify, request
 from sqlalchemy import case
 
+from .. import payments as midtrans
 from ..extensions import db
 from ..models import (
     APPROVAL_APPROVED,
     APPROVAL_PENDING,
-    EVENT_PAID,
     PAYMENT_METHODS,
     ROLE_ADMIN,
     ROLE_CUSTOMER,
@@ -24,15 +24,13 @@ from ..models import (
     TicketItem,
     User,
     Vehicle,
-    log_event,
     money,
-    utcnow,
 )
 from ..pagination import paginate
 from ..queries import ticket_query
 from ..security import ApiError, hash_password, password_problem, roles_required
-from ..timeutils import now_wita, today_wita, wita_datetime, wita_day_of, wita_range_utc
-from ..utils import as_int, as_money, clean, json_body, require
+from ..timeutils import today_wita, wita_datetime, wita_day_of, wita_range_utc
+from ..utils import as_bool, as_int, as_money, clean, json_body, require
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 
@@ -113,7 +111,7 @@ def update_part(part_id: int):
     if "min_stock" in data:
         part.min_stock = as_int(data["min_stock"], "Stok minimum", minimum=0)
     if "is_active" in data:
-        part.is_active = bool(data["is_active"])
+        part.is_active = as_bool(data["is_active"], "Status aktif")
 
     db.session.commit()
     return jsonify({"message": "Data barang diperbarui.", "part": part.to_dict()})
@@ -186,7 +184,7 @@ def update_service(service_id: int):
     if "price" in data:
         service.price = as_money(data["price"], "Tarif")
     if "is_active" in data:
-        service.is_active = bool(data["is_active"])
+        service.is_active = as_bool(data["is_active"], "Status aktif")
 
     db.session.commit()
     return jsonify({"message": "Data jasa diperbarui.", "service": service.to_dict()})
@@ -260,7 +258,7 @@ def update_mechanic(user_id: int):
     if "phone" in data:
         mech.phone = clean(data["phone"]) or None
     if "is_active" in data:
-        mech.is_active = bool(data["is_active"])
+        mech.is_active = as_bool(data["is_active"], "Status aktif")
     if data.get("password"):
         password = str(data["password"])
         problem = password_problem(password)
@@ -289,14 +287,20 @@ def cashier_queue():
 @bp.post("/cashier/<int:ticket_id>/pay")
 @roles_required(ROLE_ADMIN)
 def pay(ticket_id: int):
-    """UC-12 + RF-14: selesaikan transaksi dan potong stok otomatis.
+    """UC-12 + RF-13/RF-14: selesaikan transaksi dan potong stok otomatis.
 
-    Baris tiket dikunci (`FOR UPDATE`) supaya dua permintaan bayar yang datang
-    bersamaan tidak sama-sama lolos validasi lalu memotong stok dua kali.
-    Di SQLite klausa ini diabaikan, tetapi alur tetap aman untuk demo karena
-    satu penulis pada satu waktu; di MariaDB/MySQL lock benar-benar aktif.
+    `tunai`/`qris` melunasi sekarang juga. `midtrans` tidak melunasi di sini:
+    ia membuat transaksi Snap dan mengembalikan snap_token/redirect_url —
+    tiket baru lunas setelah webhook Midtrans terverifikasi (atau status
+    disinkronkan dari API Midtrans) memanggil `finalize_ticket_payment()`.
+
+    Baris tiket dikunci (`FOR UPDATE`) saat pelunasan supaya dua permintaan
+    bayar yang datang bersamaan tidak sama-sama lolos validasi lalu memotong
+    stok dua kali. Di SQLite klausa ini diabaikan, tetapi alur tetap aman
+    untuk demo karena satu penulis pada satu waktu; di MariaDB/MySQL lock
+    benar-benar aktif.
     """
-    ticket = Ticket.query.with_for_update().filter_by(id=ticket_id).first()
+    ticket = db.session.get(Ticket, ticket_id)
     if not ticket:
         raise ApiError("Tiket servis tidak ditemukan.", 404)
     if ticket.status == STATUS_SELESAI:
@@ -307,55 +311,32 @@ def pay(ticket_id: int):
     data = json_body()
     method = clean(data.get("method") or "tunai").lower()
     if method not in PAYMENT_METHODS:
-        raise ApiError("Metode pembayaran harus 'tunai' atau 'qris'.", 400)
+        raise ApiError("Metode pembayaran harus 'tunai', 'qris', atau 'midtrans'.", 400)
 
-    pending = [i for i in ticket.items if i.approval_status == APPROVAL_PENDING]
-    if pending:
-        names = ", ".join(i.name for i in pending[:3])
-        raise ApiError(
-            f"Masih ada {len(pending)} item menunggu persetujuan pelanggan ({names}). "
-            "Pastikan pelanggan menyetujui atau menolak item tersebut.",
-            409,
+    if method == "midtrans":
+        payment = midtrans.create_midtrans_payment(
+            ticket, actor=g.current_user, base_url=request.host_url
+        )
+        db.session.commit()
+        db.session.refresh(payment)
+        db.session.refresh(ticket)
+        return (
+            jsonify(
+                {
+                    "message": "Transaksi Midtrans dibuat. Tiket berstatus lunas "
+                    "setelah pembayaran pelanggan terkonfirmasi Midtrans.",
+                    "payment": payment.to_dict(),
+                    "midtrans": midtrans.public_config(),
+                    "ticket": ticket.to_dict(detail=True),
+                }
+            ),
+            201,
         )
 
-    # Validasi stok sebelum memotong (mencegah stok minus).
-    needed: dict[int, int] = {}
-    for item in ticket.items:
-        if item.kind == "part" and item.part_id and item.approval_status == APPROVAL_APPROVED:
-            needed[item.part_id] = needed.get(item.part_id, 0) + item.qty
-
-    locked_parts = {}
-    # Urutan penguncian selalu naik berdasarkan id. Tanpa ini, dua transaksi
-    # yang memuat sparepart sama dalam urutan berbeda bisa saling menunggu
-    # (deadlock) di MySQL.
-    for part_id in sorted(needed):
-        qty = needed[part_id]
-        part = Part.query.with_for_update().filter_by(id=part_id).first()
-        if not part:
-            raise ApiError("Sparepart pada tiket sudah tidak tersedia.", 409)
-        if part.stock < qty:
-            raise ApiError(
-                f"Stok {part.name} tidak cukup (tersisa {part.stock}, dibutuhkan {qty}).",
-                409,
-            )
-        locked_parts[part_id] = (part, qty)
-
-    # Potong stok (padanan trigger/stored procedure pada MariaDB).
-    for part, qty in locked_parts.values():
-        part.stock -= qty
-
-    ticket.recalculate_total()
-    ticket.status = STATUS_SELESAI
-    ticket.payment_method = method
-    ticket.paid_at = utcnow()
-    ticket.invoice_number = f"INV-{now_wita().strftime('%y%m%d')}-{ticket.id:04d}"
-
-    log_event(
-        ticket,
-        EVENT_PAID,
-        f"Pembayaran {method.upper()} diterima. Nota {ticket.invoice_number} diterbitkan.",
-        g.current_user,
-    )
+    # Pelunasan langsung (tunai/qris): kunci baris tiket dulu, lalu satu
+    # jalur pelunasan yang sama dengan webhook Midtrans.
+    ticket = Ticket.query.with_for_update().filter_by(id=ticket_id).first()
+    midtrans.finalize_ticket_payment(ticket, method, actor=g.current_user)
 
     db.session.commit()
     return jsonify(

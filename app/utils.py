@@ -41,6 +41,29 @@ def as_int(value, field: str, minimum: int | None = None) -> int:
     return number
 
 
+def as_bool(value, field: str) -> bool:
+    """Parsing boolean yang ketat untuk input JSON/query.
+
+    `bool("false")` di Python bernilai True, jadi nilai teks harus dipetakan
+    secara eksplisit agar status aktif tidak berubah tanpa disadari.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"1", "true", "yes", "ya", "on"}:
+            return True
+        if text in {"0", "false", "no", "tidak", "off"}:
+            return False
+    raise ApiError(
+        f"{field} harus bernilai true atau false.",
+        400,
+        {field: "Nilai harus true atau false."},
+    )
+
+
 def as_money(value, field: str) -> Decimal:
     try:
         amount = Decimal(str(value))

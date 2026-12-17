@@ -7,7 +7,7 @@ Helper di sini memuat semuanya dalam jumlah query yang konstan.
 
 from sqlalchemy.orm import joinedload, selectinload
 
-from .models import Ticket, TicketEvent
+from .models import Ticket, TicketEvent  # noqa: F401  (TicketEvent dipakai di bawah)
 
 
 def ticket_options(detail: bool = False):
@@ -16,6 +16,7 @@ def ticket_options(detail: bool = False):
         joinedload(Ticket.customer),
         joinedload(Ticket.mechanic),
         selectinload(Ticket.items),
+        selectinload(Ticket.payments),
     ]
     if detail:
         options.append(selectinload(Ticket.events).selectinload(TicketEvent.actor))

@@ -21,6 +21,7 @@ TAGS = {
     "workshop": "Sisi Mekanik (RF-07, RF-08, RF-09)",
     "admin": "Sisi Admin (RF-11, RF-12, RF-13, RF-17)",
     "notifications": "Notifikasi near-real-time (RF-09)",
+    "payments": "Pembayaran Midtrans Snap (RF-13)",
 }
 
 # Parameter kueri yang tidak bisa ditebak dari aturan URL.

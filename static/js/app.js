@@ -6,7 +6,7 @@ import { api, clearSession, session } from "./api.js";
 import { esc, icon, initials, toast } from "./ui.js";
 import { renderLanding } from "./pages/landing.js";
 import { renderLogin, renderRegister } from "./pages/auth.js";
-import { renderCustomerHome, renderCustomerTickets, renderCustomerTicket, renderCustomerHistory } from "./pages/customer.js";
+import { renderCustomerHome, renderCustomerTickets, renderCustomerTicket, renderCustomerHistory, stopPaymentPolling } from "./pages/customer.js";
 import { renderMechanicBoard, renderMechanicTicket } from "./pages/mechanic.js";
 import {
   renderAdminDashboard,
@@ -80,6 +80,32 @@ const NOTIF_INTERVAL_MS = 8000;
 const REFRESHABLE_PREFIXES = ["#/customer/tiket", "#/mekanik", "#/admin/kasir"];
 
 const notifState = { cursor: 0, ready: false, timer: null, unread: 0, pending: 0 };
+let paymentSyncCounter = 0;
+
+/* Sinkronisasi latar belakang pembayaran Midtrans yang masih pending.
+ * Penting saat demo lokal: webhook Midtrans tidak bisa menjangkau
+ * 127.0.0.1, jadi setelah pelanggan membayar di tab Midtrans, status
+ * ditarik berkala dari server tanpa harus membuka halaman tiketnya.
+ * Dipanggil tiap 3 polling notifikasi (±24 detik). */
+async function syncPendingPayments() {
+  if (!session.token || !session.user || session.user.role === "mekanik") return;
+  try {
+    const data = await api("/api/payments/sync-pending", { method: "POST" });
+    const settled = (data.results || []).find(
+      (result) => result.ticket_status === "selesai" && result.changed,
+    );
+    if (settled) {
+      toast(`Pembayaran Midtrans tiket ${settled.ticket_code} diterima. Tiket lunas!`, "success");
+      if (canSoftRefresh()) {
+        const scrollY = window.scrollY;
+        await route(true);
+        window.scrollTo(0, scrollY);
+      }
+    }
+  } catch {
+    /* diamkan; percobaan berikutnya mengulang otomatis */
+  }
+}
 
 function notifBadge(count, bump = false) {
   const el = document.getElementById("notifBadge");
@@ -119,6 +145,11 @@ function notifTarget() {
 
 async function pollNotifications() {
   if (!session.token || !session.user) return;
+
+  paymentSyncCounter += 1;
+  if (paymentSyncCounter % 3 === 0) {
+    await syncPendingPayments();
+  }
 
   let data;
   try {
@@ -324,6 +355,9 @@ function renderNotFound() {
 }
 
 async function route(soft = false) {
+  // Bersihkan interval polling pembayaran setiap pindah/refresh halaman agar
+  // tidak ada timer yatim yang terus memanggil API di latar belakang.
+  stopPaymentPolling();
   const path = currentPath();
   const { route: match, params } = matchRoute(path);
 

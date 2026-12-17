@@ -237,8 +237,18 @@ def analyze(complaint: str, manual_code: str | None = None) -> dict:
             if code not in service_codes:
                 service_codes.append(code)
 
-    parts = Part.query.filter(Part.code.in_(part_codes)).all() if part_codes else []
-    services = Service.query.filter(Service.code.in_(service_codes)).all() if service_codes else []
+    parts = (
+        Part.query.filter(Part.code.in_(part_codes), Part.is_active.is_(True)).all()
+        if part_codes
+        else []
+    )
+    services = (
+        Service.query.filter(
+            Service.code.in_(service_codes), Service.is_active.is_(True)
+        ).all()
+        if service_codes
+        else []
+    )
     parts_by_code = {p.code: p for p in parts}
     services_by_code = {s.code: s for s in services}
 

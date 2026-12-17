@@ -3,7 +3,6 @@
 import json
 
 from flask import Blueprint, g, jsonify
-from sqlalchemy import case
 
 from ..ai.catalog import MANUAL_OPTIONS
 from ..ai.engine import analyze
@@ -177,17 +176,9 @@ def summary():
     completed, spent = (
         db.session.query(
             db.func.count(Ticket.id),
-            db.func.coalesce(
-                db.func.sum(
-                    case(
-                        (Ticket.status == STATUS_SELESAI, Ticket.total_amount),
-                        else_=0,
-                    )
-                ),
-                0,
-            ),
+            db.func.coalesce(db.func.sum(Ticket.total_amount), 0),
         )
-        .filter(Ticket.customer_id == user.id)
+        .filter(Ticket.customer_id == user.id, Ticket.status == STATUS_SELESAI)
         .one()
     )
     latest = (

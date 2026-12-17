@@ -286,7 +286,15 @@ script_src = next(
     (part.strip() for part in csp_home.split(";") if part.strip().startswith("script-src")),
     "",
 )
-check("script-src hanya mengizinkan 'self'", script_src == "script-src 'self'", script_src)
+check(
+    "script-src hanya mengizinkan 'self' + domain Snap Midtrans (RF-13)",
+    script_src
+    in {
+        "script-src 'self'",
+        "script-src 'self' https://app.sandbox.midtrans.com https://app.midtrans.com",
+    },
+    script_src,
+)
 
 # CSP di atas memblokir handler inline dan URL javascript:, jadi keduanya tidak
 # boleh muncul lagi di frontend (kalau muncul, tombolnya mati di peramban).
